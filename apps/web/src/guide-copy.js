@@ -57,7 +57,7 @@ export const GUIDE_COPY = {
     products: {
       web: {
         id: 'web',
-        eyebrow: '网页版 · typefeel.app',
+        eyebrow: '网页版 · web.typefeel.app',
         name: '在浏览器即开即练',
         summary: '零安装、跨设备。打开网页即可开始 15／30／60 秒限时或短／中／长篇练习，也可一键切换中文落字游戏。',
         points: [
@@ -66,7 +66,7 @@ export const GUIDE_COPY = {
           '保留浏览器原生 Cmd/Ctrl 快捷键，练习按 Esc 重练，游戏按 Esc 或 Cmd/Ctrl+P 暂停',
         ],
         steps: [
-          '打开 typefeel.app，点击正文或按 Tab 聚焦，用系统输入法直接输入',
+          '打开 web.typefeel.app，点击正文或按 Tab 聚焦，用系统输入法直接输入',
           '在底部选择语言与限时／篇幅，或在顶部切换「练习 / 游戏」',
           '在右上角「设置」中微调光标、注音、轴音、明暗外观与语料源',
         ],
@@ -197,7 +197,7 @@ export const GUIDE_COPY = {
     products: {
       web: {
         id: 'web',
-        eyebrow: 'Web App · typefeel.app',
+        eyebrow: 'Web App · web.typefeel.app',
         name: 'Open and type in any browser',
         summary: 'Zero install, ready on desktop and mobile. Run 15/30/60s timed sessions or short/medium/long passages, or switch to Falling Words in one click.',
         points: [
@@ -206,7 +206,7 @@ export const GUIDE_COPY = {
           'Preserves browser Cmd/Ctrl shortcuts; Esc restarts practice, Esc or Cmd/Ctrl+P pauses the game',
         ],
         steps: [
-          'Open typefeel.app, click the passage or press Tab, and type with your system IME',
+          'Open web.typefeel.app, click the passage or press Tab, and type with your system IME',
           'Pick language and duration/length below, or switch Practice / Game at the top',
           'Tune cursor style, pronunciation hints, switch sounds, theme, and corpus in Settings',
         ],

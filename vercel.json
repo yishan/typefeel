@@ -4,6 +4,28 @@
   "buildCommand": "npm run build:web",
   "outputDirectory": "dist/web",
   "installCommand": "npm ci",
+  "rewrites": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "typefeel.app"
+        }
+      ],
+      "destination": "/guide/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.typefeel.app"
+        }
+      ],
+      "destination": "/guide/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",

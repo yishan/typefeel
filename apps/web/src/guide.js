@@ -8,6 +8,15 @@ import './guide.css';
 const h = React.createElement;
 const SPECIMEN_LANGS = ['zh', 'yue', 'en'];
 const INTRO_KEY = 'typefeel.guide.introSeen';
+const IS_BRAND_HOST = typeof location !== 'undefined' && /^(?:www\.)?typefeel\.app$/i.test(location.hostname);
+const PRACTICE_URL = IS_BRAND_HOST ? 'https://web.typefeel.app' : '/';
+const GAME_URL = IS_BRAND_HOST ? 'https://web.typefeel.app/#game' : '/#game';
+
+function resolveWebHref(href) {
+  if (href === '/') return PRACTICE_URL;
+  if (href === '/#game') return GAME_URL;
+  return href;
+}
 
 let storage;
 try {
@@ -196,7 +205,7 @@ function GuideApp() {
 
   return h('div', { className: 'tfg-shell', 'data-intro': playIntroOnce ? 'play' : 'skip' },
     h('header', { className: 'tfg-header' },
-      h('a', { className: 'tfg-brand', href: '/' },
+      h('a', { className: 'tfg-brand', href: IS_BRAND_HOST ? '/' : '/guide' },
         h('span', { className: 'tfg-logo', 'aria-hidden': true },
           h('img', { src: '/brand/icons/icon.svg', alt: '', width: 36, height: 36 })),
         h('span', { className: 'tfg-brand-text' },
@@ -229,7 +238,7 @@ function GuideApp() {
           ),
           chevron,
         ),
-        h('a', { className: 'tfg-btn tfg-btn-primary', href: '/' }, copy.openWeb),
+        h('a', { className: 'tfg-btn tfg-btn-primary', href: PRACTICE_URL }, copy.openWeb),
       ),
     ),
 
@@ -238,8 +247,8 @@ function GuideApp() {
         h('h1', null, copy.heroTitle),
         h('p', { className: 'tfg-lead' }, copy.heroLead),
         h('div', { className: 'tfg-hero-actions' },
-          h('a', { className: 'tfg-btn tfg-btn-primary', href: '/' }, copy.heroPrimaryCta),
-          h('a', { className: 'tfg-text-link', href: '/#game' }, copy.heroSecondaryCta),
+          h('a', { className: 'tfg-btn tfg-btn-primary', href: PRACTICE_URL }, copy.heroPrimaryCta),
+          h('a', { className: 'tfg-text-link', href: GAME_URL }, copy.heroSecondaryCta),
         ),
       ),
       h(BrandSpecimen, { copy, specimenLang, onSelectLang: setSpecimenLang }),
@@ -263,8 +272,8 @@ function GuideApp() {
           h('div', { className: 'tfg-setup-box' },
             h(StepList, { steps: webProduct.steps }),
             h('div', { className: 'tfg-surface-actions' },
-              h('a', { className: 'tfg-btn tfg-btn-primary', href: webProduct.primaryLink.href }, webProduct.primaryLink.label),
-              h('a', { className: 'tfg-btn', href: webProduct.secondaryLink.href }, webProduct.secondaryLink.label),
+              h('a', { className: 'tfg-btn tfg-btn-primary', href: resolveWebHref(webProduct.primaryLink.href) }, webProduct.primaryLink.label),
+              h('a', { className: 'tfg-btn', href: resolveWebHref(webProduct.secondaryLink.href) }, webProduct.secondaryLink.label),
             ),
           ),
         ),
@@ -306,7 +315,7 @@ function GuideApp() {
           copy.footerLinks.map(link =>
             h('a', {
               key: link.href,
-              href: link.href,
+              href: resolveWebHref(link.href),
               target: link.external ? '_blank' : undefined,
               rel: link.external ? 'noreferrer' : undefined,
             }, link.label),

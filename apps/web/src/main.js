@@ -9,6 +9,8 @@ import { createModeNavigation } from '../../../packages/practice/src/mode-naviga
 import './web.css';
 
 const h = React.createElement;
+const GUIDE_URL = typeof location !== 'undefined' && /^web\.typefeel\.app$/i.test(location.hostname)
+  ? 'https://typefeel.app' : '/guide';
 let storage;
 try { storage = window.localStorage; } catch { storage = { getItem: () => null, setItem() { throw new Error('Storage unavailable'); } }; }
 const corpusStore = createCorpusStore({ storage });
@@ -144,7 +146,7 @@ function WebSettings({ language }) {
         h('p', { className: 'tp-corpus-meta tf-guide-note' },
           zh ? '了解网页版、DSH 插件与 Obsidian 插件三种使用方式。' : 'Explore the Web App, DSH Plugin, and Obsidian Plugin.'),
         h('div', { className: 'tf-sync-action' },
-          h('a', { className: 'tp-btn tp-sync-btn tf-guide-link', href: '/guide' },
+          h('a', { className: 'tp-btn tp-sync-btn tf-guide-link', href: GUIDE_URL },
             zh ? '打开使用指南' : 'Open guide')))));
 }
 
@@ -178,7 +180,7 @@ function OnboardingPill({ language }) {
     try { storage.setItem(ONBOARDING_DISMISSED_KEY, '1'); } catch { /* ignore */ }
   }
   return h('aside', { className: 'tf-onboarding-pill', 'aria-label': zh ? '使用指南入口' : 'Onboarding guide' },
-    h('a', { className: 'tf-onboarding-link', href: '/guide' },
+    h('a', { className: 'tf-onboarding-link', href: GUIDE_URL },
       zh ? '首次使用？了解网页版 · DSH · Obsidian 指南' : 'New here? Explore Web · DSH · Obsidian guide'),
     h('button', {
       type: 'button',
