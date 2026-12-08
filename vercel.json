@@ -4,50 +4,34 @@
   "buildCommand": "npm run build:web",
   "outputDirectory": "dist/web",
   "installCommand": "npm ci",
-  "rewrites": [
+  "routes": [
     {
-      "source": "/",
+      "src": "/assets/(.*)",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
+    },
+    {
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/$",
       "has": [
         {
           "type": "host",
-          "value": "typefeel.app"
+          "value": "(?:www\\.)?typefeel\\.app"
         }
       ],
-      "destination": "/guide/index.html"
+      "dest": "/guide/index.html"
     },
     {
-      "source": "/",
-      "has": [
-        {
-          "type": "host",
-          "value": "www.typefeel.app"
-        }
-      ],
-      "destination": "/guide/index.html"
-    }
-  ],
-  "headers": [
-    {
-      "source": "/assets/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
-    },
-    {
-      "source": "/(.*)",
-      "headers": [
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        },
-        {
-          "key": "Referrer-Policy",
-          "value": "strict-origin-when-cross-origin"
-        }
-      ]
+      "handle": "filesystem"
     }
   ]
 }
