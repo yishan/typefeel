@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "typefeel-corpus-worker",
+  "account_id": "6c6f5b5c0b86c74ccc56d14c954cb0d0",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "r2_buckets": [
+    {
+      "binding": "CORPUS_BUCKET",
+      "bucket_name": "typefeel-corpora"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "corpus.typefeel.app/*",
+      "zone_name": "typefeel.app"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "production"
+  }
+}

@@ -24,9 +24,9 @@ export const webOptions = {
   },
 };
 
-export function createWebPlatform(locale, Settings) {
+export function createWebPlatform(locale, Settings, corpusStore = null) {
   return {
-    ...webOptions, locale, Settings,
+    ...webOptions, locale, Settings, corpusStore,
     loadPronunciation: name => name === 'pinyin'
       ? import('../../../packages/practice/src/pinyin.js') : import('../../../packages/practice/src/jyutping.js'),
     loadAudio: () => import('typefeel:audio'),

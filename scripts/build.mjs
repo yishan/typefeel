@@ -77,7 +77,7 @@ async function webBuild() {
   const out = resolve(root, 'dist/web');
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
-  const result = await build({ ...browserOptions, entryPoints: { app: 'apps/web/src/main.js' },
+  const result = await build({ ...browserOptions, entryPoints: { app: 'apps/web/src/main.js', guide: 'apps/web/src/guide.js' },
     format: 'esm', splitting: true, minify: true, outdir: resolve(out, 'assets'),
     entryNames: '[name]-[hash]', chunkNames: '[name]-[hash]', assetNames: '[name]-[hash]',
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -91,6 +91,13 @@ async function webBuild() {
   const css = entry[1].cssBundle ? '/' + relative(out, resolve(root, entry[1].cssBundle)) : null;
   const template = await readFile(resolve(root, 'apps/web/index.html'), 'utf8');
   await writeFile(resolve(out, 'index.html'), template.replace('<!-- APP -->', `${css ? `<link rel="stylesheet" href="${css}">` : ''}\n<script type="module" src="${script}"></script>`));
+  const guideEntry = Object.entries(result.metafile.outputs).find(([, meta]) => meta.entryPoint === 'apps/web/src/guide.js');
+  if (!guideEntry) throw new Error('Missing web guide entry');
+  const guideScript = '/' + relative(out, resolve(root, guideEntry[0]));
+  const guideCss = guideEntry[1].cssBundle ? '/' + relative(out, resolve(root, guideEntry[1].cssBundle)) : null;
+  const guideTemplate = await readFile(resolve(root, 'apps/web/guide.html'), 'utf8');
+  await mkdir(resolve(out, 'guide'), { recursive: true });
+  await writeFile(resolve(out, 'guide/index.html'), guideTemplate.replace('<!-- GUIDE -->', `${guideCss ? `<link rel="stylesheet" href="${guideCss}">` : ''}\n<script type="module" src="${guideScript}"></script>`));
   await cp(resolve(root, 'apps/web/public'), out, { recursive: true });
   await cp(resolve(root, 'LICENSE'), resolve(out, 'LICENSE.txt'));
 }

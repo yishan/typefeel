@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { initialLanguage, initialTheme, createLocale } from '../apps/web/src/preferences.js';
+import { GUIDE_COPY } from '../apps/web/src/guide-copy.js';
 
 test('web language follows the browser unless a valid local choice exists', () => {
   const empty = { getItem: () => null };
@@ -65,4 +66,36 @@ test('web and DSH share the game implementation without pulling web shell depend
   for (const key of ['web', 'dsh-client']) {
     for (const path of ['packages/practice/src/native-input.js', 'packages/practice/src/keyboard-sound.js']) assert.ok(graphs[key].includes(path));
   }
+});
+
+test('onboarding guide copy has full zh/en parity for all three products', () => {
+  assert.deepEqual(Object.keys(GUIDE_COPY).sort(), ['en', 'zh']);
+  const zhKeys = Object.keys(GUIDE_COPY.zh).sort();
+  const enKeys = Object.keys(GUIDE_COPY.en).sort();
+  assert.deepEqual(zhKeys, enKeys);
+  for (const lang of ['zh', 'en']) {
+    const copy = GUIDE_COPY[lang];
+    assert.deepEqual(Object.keys(copy.products).sort(), ['dsh', 'obsidian', 'web']);
+    assert.deepEqual(Object.keys(copy.specimenSamples).sort(), ['en', 'yue', 'zh']);
+    assert.equal(copy.specsHeaders.length, 4);
+    assert.ok(copy.specsRows.length >= 4);
+    for (const row of copy.specsRows) assert.equal(row.length, 4);
+    for (const id of ['web', 'dsh', 'obsidian']) {
+      assert.ok(copy.products[id].points.length >= 3);
+      assert.ok(copy.products[id].steps.length >= 3);
+    }
+    assert.ok(copy.products.dsh.codes.length >= 1);
+    assert.ok(copy.products.obsidian.codes.length >= 1);
+  }
+});
+
+test('static guide page is built with local hashed assets and no remote CDN', async () => {
+  const html = await readFile(new URL('../dist/web/guide/index.html', import.meta.url), 'utf8');
+  assert.match(html, /字感 · Type Feel/);
+  assert.match(html, /src="\/assets\/guide-[A-Z0-9]+\.js"/);
+  assert.match(html, /href="\/assets\/guide-[A-Z0-9]+\.css"/);
+  assert.doesNotMatch(html, /(?:src|href)="https?:/);
+  const graphs = JSON.parse(await readFile(new URL('../dist/build-inputs.json', import.meta.url), 'utf8'));
+  assert.ok(graphs.web.includes('apps/web/src/guide.js'));
+  assert.equal(graphs.obsidian.some(path => path.includes('apps/web/')), false);
 });

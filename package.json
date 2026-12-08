@@ -19,6 +19,8 @@
     "build:obsidian": "node scripts/build.mjs --obsidian",
     "test": "node --test tests/*.test.js",
     "check:corpus": "node scripts/check-corpus.mjs",
+    "corpus:ingest": "node scripts/ingest-corpus.mjs",
+    "corpus:publish": "node services/corpus-worker/scripts/publish.mjs",
     "export:plugin": "node scripts/export-plugin.mjs",
     "export:obsidian": "node scripts/export-obsidian.mjs"
   },

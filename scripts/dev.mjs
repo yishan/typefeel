@@ -10,7 +10,10 @@ const port = Number(process.env.PORT || 4173);
 createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    const file = resolve(root, '.' + (path === '/' ? '/index.html' : path));
+    let target = path === '/' ? '/index.html' : path;
+    if (target.endsWith('/')) target += 'index.html';
+    else if (!extname(target)) target += '/index.html';
+    const file = resolve(root, '.' + target);
     if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
     const data = await readFile(file);
     res.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });

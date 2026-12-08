@@ -11,6 +11,11 @@ export function createPractice(React, platform) {
     const storagePrefix = platform.storagePrefix;
     const fullShortcuts = platform.fullShortcuts === true;
     const hasLocalCorpus = typeof platform.fetchCorpus === 'function';
+    const corpusStore = platform.corpusStore || null;
+    const getCorpusPool = () => corpusStore ? corpusStore.getEntries() : PracticeCorpus.entries;
+    const poolFor = (language, length = null, pool = getCorpusPool()) =>
+      pool.some(entry => entry.language === language && (!length || entry.length === length))
+        ? pool : PracticeCorpus.entries;
     const LEGACY_STORE_KEY = `${storagePrefix}.v1`;
     const STORE_KEY = `${storagePrefix}.v2`;
     const PREVIOUS_RECORDS_KEY = `${storagePrefix}.v3`;
@@ -95,7 +100,7 @@ export function createPractice(React, platform) {
       const saved = readStored(RECENT_KEY);
       const result = { version: 1, corpusVersion: PracticeCorpus.CORPUS_VERSION, builtin: {}, local: {} };
       for (const language of LANGUAGES) {
-        const known = new Set(PracticeCorpus.entries.filter(entry => entry.language === language).map(entry => entry.id));
+        const known = new Set(poolFor(language).filter(entry => entry.language === language).map(entry => entry.id));
         const builtin = saved?.version === 1 && saved.corpusVersion === PracticeCorpus.CORPUS_VERSION ? saved.builtin?.[language] : [];
         const local = saved?.version === 1 ? saved.local?.[language] : [];
         result.builtin[language] = Array.isArray(builtin) ? [...new Set(builtin.filter(id => known.has(id)))].slice(-PracticeCorpus.RECENT_LIMIT) : [];
@@ -112,8 +117,8 @@ export function createPractice(React, platform) {
       // Storage failure only makes deduplication temporary; keep this page usable.
       try { window.localStorage.setItem(RECENT_KEY, JSON.stringify(recent)); } catch { /* Memory still remembers. */ }
     }
-    function practiceText(language) {
-      return PracticeCorpus.selectPractice(language, loadRecent().builtin[language], TEXT_CHARS);
+    function practiceText(language, pool = getCorpusPool()) {
+      return PracticeCorpus.selectPractice(language, loadRecent().builtin[language], TEXT_CHARS, Math.random, poolFor(language, 'short', pool));
     }
 
     // Load only the chosen language. Reuse engines and prepared passages;
@@ -217,7 +222,7 @@ export function createPractice(React, platform) {
           || item.mode === 'timed' && item.corpusVersion != null && ![1, PracticeCorpus.CORPUS_VERSION].includes(item.corpusVersion)
           || item.mode === 'passage' && (item.status !== 'completed' || item.source === 'builtin' &&
             (item.corpusVersion !== PracticeCorpus.CORPUS_VERSION || typeof item.passageId !== 'string'
-              || !new RegExp('^' + item.language + '-[a-z]+-\\d{2}(?:-medium|-long)?$').test(item.passageId)))) return [];
+              || !new RegExp('^' + item.language + '-[a-z]+-\\d{2,}(?:-medium|-long)?$').test(item.passageId)))) return [];
         ids.add(item.id);
         // Whitelist fields: never retain text, chat titles, paths or message IDs.
         return [{ id: item.id, language: item.language, hints: item.hints, ...effectivePinyin(item.language, item.hints, item), rules: item.rules,
@@ -348,8 +353,9 @@ export function createPractice(React, platform) {
     let nextSessionId = 0;
     function createSession(duration, language = 'en', hints = language === 'en' ? 'off' : 'current', originalText, source = null, exercise = loadExercisePreference(), passageId = null, pronunciation = loadHintPreference()) {
       const mode = exercise.mode;
+      const pool = poolFor(language, mode === 'passage' ? exercise.length : 'short');
       const selected = originalText ? { text: originalText, ids: [], passageId }
-        : mode === 'passage' ? PracticeCorpus.selectPassage(language, { length: exercise.length, recent: loadRecent().builtin[language] }) : practiceText(language);
+        : mode === 'passage' ? PracticeCorpus.selectPassage(language, { length: exercise.length, recent: loadRecent().builtin[language], pool }) : practiceText(language, pool);
       const text = selected.text;
       return {
         id: ++nextSessionId,
@@ -932,7 +938,14 @@ export function createPractice(React, platform) {
         recordsCloseRef.current?.focus();
       }
 
-      React.useEffect(() => () => { corpusRequest.current?.abort(); corpusRequest.current = null; }, []);
+      React.useEffect(() => {
+        const disposeCorpus = corpusStore?.subscribe?.(() => handOverRef.current?.refreshCorpus?.());
+        return () => {
+          disposeCorpus?.();
+          corpusRequest.current?.abort();
+          corpusRequest.current = null;
+        };
+      }, []);
 
       // A remembered local source also applies when the page is reopened or
       // the practice language changes, until a failed selection falls back.
@@ -947,6 +960,12 @@ export function createPractice(React, platform) {
         setExercisePreference(exercise);
         restart(exercise.duration, true, request.language, request.language === 'en' ? 'off' : hintPreference.mode,
           request.text, request.source, exercise);
+      };
+      handOverRef.current.refreshCorpus = () => {
+        const current = sessionRef.current;
+        if (!current.source && current.startAt == null && !current.result && !compositionRef.current.active && !current.typed) {
+          restart(current.duration, false, current.language, current.hints, null, null);
+        }
       };
       React.useEffect(() => {
         const listener = request => handOverRef.current(request);
