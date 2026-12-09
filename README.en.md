@@ -51,7 +51,7 @@ The plugin provides the same Practice / Game switch from version 0.2.0. The game
 
 ## Obsidian plugin
 
-`packages/obsidian-plugin` brings the same practice and falling words game to an Obsidian tab, following Obsidian's language and theme. You can practice notes from folders you choose, or a selection in the editor. It makes no network requests and reads no notes until you choose a folder. The plugin is in testing and will first be installable with BRAT from the distribution repository `yishan/typefeel-obsidian`. See the [plugin guide](packages/obsidian-plugin/README.md).
+`packages/obsidian-plugin` brings the same practice and falling words game to an Obsidian tab, following Obsidian's language and theme. You can practice notes from folders you choose, or a selection in the editor. It makes no network requests and reads no notes until you choose a folder. Install Typefeel from the [Obsidian community plugin directory](https://community.obsidian.md/plugins/typefeel). See the [plugin guide](packages/obsidian-plugin/README.md).
 
 ## Run locally
 
