@@ -51,7 +51,7 @@
 
 ## Obsidian 插件
 
-`packages/obsidian-plugin` 在 Obsidian 标签页中提供相同的练习和落字游戏，界面语言和主题跟随 Obsidian。可以用选定文件夹中的笔记练习，也可以练习编辑器中选中的文字；不联网，未选文件夹时不读取任何笔记。插件处于测试阶段，计划先通过 BRAT 从分发仓库 `yishan/typefeel-obsidian` 安装。详见[插件说明](packages/obsidian-plugin/README.zh-CN.md)。
+`packages/obsidian-plugin` 在 Obsidian 标签页中提供相同的练习和落字游戏，界面语言和主题跟随 Obsidian。可以用选定文件夹中的笔记练习，也可以练习编辑器中选中的文字；不联网，未选文件夹时不读取任何笔记。可从 [Obsidian 社区插件目录](https://community.obsidian.md/plugins/typefeel) 安装 Typefeel。详见[插件说明](packages/obsidian-plugin/README.zh-CN.md)。
 
 ## 本地运行
 
