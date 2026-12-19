@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { LENGTHS, measure, nearDuplicate } from '../../practice/src/text-policy.js';
+import { LENGTHS, measure, prepareSignature, createDuplicateIndex } from '../../practice/src/text-policy.js';
 import { TEXT_LENGTHS } from '../../practice/src/passage-lengths.js';
 import { proseRuns, splitPassages } from '../../practice/src/prose.js';
 export { proseRuns, splitPassages } from '../../practice/src/prose.js';
@@ -12,6 +12,7 @@ export async function extractPassages(events, options, signal) {
   const completed = new Set(events.filter(event => event.type === 'turn/end' && event.data?.reason?.kind === 'completed').map(event => event.data.turn));
   const candidates = [];
   const seen = new Set();
+  const duplicates = createDuplicateIndex();
   let budget = 200000;
   let limited = events.length > 20000;
   const recent = events.slice(-20000);
@@ -32,8 +33,11 @@ export async function extractPassages(events, options, signal) {
       if (budget < 0) return { candidates, limited: true };
       for (const run of proseRuns(block.text)) for (const part of splitPassages(run.text, options.language, options.length)) {
         const fingerprint = createHash('sha256').update(part.text).digest('hex');
-        if (seen.has(fingerprint) || candidates.some(item => nearDuplicate(item.text, part.text))) continue;
+        if (seen.has(fingerprint)) continue;
+        const prepared = prepareSignature(part.text);
+        if (duplicates.hasNearDuplicate(prepared)) continue;
         seen.add(fingerprint);
+        duplicates.add(prepared);
         candidates.push({
           id: `${event.seq}:${blockIndex}:${part.start}:${fingerprint.slice(0, 12)}`,
           text: part.text, language: options.language, length: options.length ?? 'short',
