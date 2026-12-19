@@ -1,13 +1,38 @@
 import { validateCorpus } from '../lib/validator.js';
 import { computeEtag } from '../lib/etag.js';
 
+async function timingSafeEqualStrings(a, b) {
+  const encoder = new TextEncoder();
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(digestA);
+  const bytesB = new Uint8Array(digestB);
+
+  if (typeof crypto.subtle.timingSafeEqual === 'function') {
+    return crypto.subtle.timingSafeEqual(bytesA, bytesB);
+  }
+
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i += 1) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
+}
+
 export async function handlePublish(request, env) {
   // Check authorization
-  const authHeader = request.headers.get('Authorization') || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
   const expectedToken = env.ADMIN_TOKEN;
+  const authHeader = (request.headers.get('Authorization') || '').trim();
+  const match = authHeader.match(/^Bearer\s+(\S+)$/i);
 
-  if (!expectedToken || token !== expectedToken) {
+  if (
+    typeof expectedToken !== 'string' ||
+    expectedToken.length === 0 ||
+    !match ||
+    !(await timingSafeEqualStrings(match[1], expectedToken))
+  ) {
     return new Response(JSON.stringify({ error: 'unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
