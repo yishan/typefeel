@@ -148,10 +148,15 @@ test('syncCorpus handles 304 Not Modified, up_to_date, network errors, and succe
   // 1. Initial sync (200 OK for manifest and bundle)
   const mockFetch = async (url, opts) => {
     if (url.endsWith('/manifest')) {
-      if (opts?.headers?.['If-None-Match'] === 'w/etag-rev-2') {
-        return { status: 304, ok: true };
+      if (opts?.headers?.['If-None-Match'] === '"manifest-rev-2"') {
+        return { status: 304, ok: false, headers: new Map([['ETag', '"manifest-rev-2"']]) };
       }
-      return { status: 200, ok: true, json: async () => sampleManifest };
+      return {
+        status: 200,
+        ok: true,
+        headers: new Map([['ETag', '"manifest-rev-2"']]),
+        json: async () => sampleManifest,
+      };
     }
     if (url.endsWith('/corpora/default.json')) {
       return {
@@ -303,4 +308,144 @@ test('createCorpusStore and syncCorpus support offline toggle, manifest feed dis
   assert.equal(store.getMetadata().revision, 4);
   assert.equal(store.getEntries().length, 1);
   assert.equal(store.getEntries()[0].id, 'zh-feed-curated-01');
+});
+
+test('syncCorpus tracks separate manifestEtag and bundle etag across 304, multi-feed up_to_date, bundle 304, and legacy upgrades', async () => {
+  const storage = createMockStorage();
+  const store = createCorpusStore({ storage });
+
+  const passage = {
+    id: 'zh-etag-01',
+    language: 'zh',
+    topic: 'life',
+    family: 'zh-etag-01',
+    length: 'short',
+    text: '清晨的街道十分宁静，微风吹拂着街角的梧桐树叶。几家早餐铺子已经升起了白色的蒸汽，散发出豆浆与油条的热闹香气。我们迎着初升的晨光慢慢向前走，感受着这座城市在细微处逐渐苏醒过来的平和生机。',
+  };
+
+  let manifestEtag = '"manifest-v1"';
+  let feedRevision = 1;
+  let feedEtag = '"bundle-default-v1"';
+  let manifestFeeds = {
+    default: { version: 2, revision: feedRevision, etag: feedEtag },
+  };
+  let bundleFetchCount = 0;
+  let lastManifestIfNoneMatch = null;
+  let lastBundleIfNoneMatch = null;
+  let forceBundle304 = false;
+
+  const mockFetch = async (url, opts) => {
+    if (url.endsWith('/manifest')) {
+      lastManifestIfNoneMatch = opts?.headers?.['If-None-Match'] ?? null;
+      if (lastManifestIfNoneMatch === manifestEtag) {
+        return { status: 304, ok: false, headers: new Map([['ETag', manifestEtag]]) };
+      }
+      return {
+        status: 200,
+        ok: true,
+        headers: new Map([['ETag', manifestEtag]]),
+        json: async () => ({ schemaVersion: 1, feeds: manifestFeeds }),
+      };
+    }
+    if (url.endsWith('/corpora/default.json')) {
+      bundleFetchCount++;
+      lastBundleIfNoneMatch = opts?.headers?.['If-None-Match'] ?? null;
+      if (forceBundle304 && lastBundleIfNoneMatch === '"bundle-default-v1"') {
+        return { status: 304, ok: false, headers: new Map([['ETag', '"bundle-default-v1"']]) };
+      }
+      return {
+        status: 200,
+        ok: true,
+        headers: new Map([['ETag', feedEtag]]),
+        json: async () => ({ version: 2, feedId: 'default', revision: feedRevision, entries: [passage] }),
+      };
+    }
+    return { status: 404, ok: false };
+  };
+
+  // 1. Initial sync persists both manifestEtag and bundle etag separately
+  const sync1 = await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store, fetch: mockFetch });
+  assert.equal(sync1.success, true);
+  assert.equal(sync1.updated, true);
+  assert.equal(lastManifestIfNoneMatch, null);
+  assert.equal(store.getMetadata().manifestEtag, '"manifest-v1"');
+  assert.equal(store.getMetadata().etag, '"bundle-default-v1"');
+  assert.equal(bundleFetchCount, 1);
+
+  // 2. Unchanged sync sends manifestEtag, receives 304, skips bundle fetch
+  const sync2 = await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store, fetch: mockFetch });
+  assert.equal(sync2.success, true);
+  assert.equal(sync2.updated, false);
+  assert.equal(sync2.reason, 'not_modified');
+  assert.equal(lastManifestIfNoneMatch, '"manifest-v1"');
+  assert.equal(bundleFetchCount, 1);
+
+  // 3. Another feed updates the manifest while default stays unchanged -> up_to_date, new manifestEtag saved, 0 bundle requests
+  manifestEtag = '"manifest-v2"';
+  manifestFeeds = {
+    default: { version: 2, revision: 1, etag: '"bundle-default-v1"' },
+    curated: { version: 2, revision: 1, etag: '"bundle-curated-v1"' },
+  };
+  const sync3 = await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store, fetch: mockFetch });
+  assert.equal(sync3.success, true);
+  assert.equal(sync3.updated, false);
+  assert.equal(sync3.reason, 'up_to_date');
+  assert.equal(store.getMetadata().manifestEtag, '"manifest-v2"');
+  assert.equal(store.getMetadata().etag, '"bundle-default-v1"');
+  assert.equal(bundleFetchCount, 1);
+
+  // 4. Subsequent sync uses the newly persisted manifestEtag and gets 304
+  const sync4 = await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store, fetch: mockFetch });
+  assert.equal(sync4.reason, 'not_modified');
+  assert.equal(lastManifestIfNoneMatch, '"manifest-v2"');
+  assert.equal(bundleFetchCount, 1);
+
+  // 5. Bundle 304 handling when manifest revision bumps but bundle returns 304
+  manifestEtag = '"manifest-v3"';
+  manifestFeeds = {
+    default: { version: 2, revision: 2, etag: '"bundle-default-v2"' },
+    curated: { version: 2, revision: 1, etag: '"bundle-curated-v1"' },
+  };
+  forceBundle304 = true;
+  const sync5 = await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store, fetch: mockFetch });
+  assert.equal(sync5.success, true);
+  assert.equal(sync5.updated, false);
+  assert.equal(sync5.reason, 'not_modified');
+  assert.equal(lastBundleIfNoneMatch, '"bundle-default-v1"');
+  assert.equal(store.getMetadata().manifestEtag, '"manifest-v3"');
+  assert.equal(bundleFetchCount, 2);
+
+  // 6. Legacy cached client without manifestEtag omits If-None-Match on /manifest and persists manifestEtag
+  const legacyStorage = createMockStorage({
+    'typefeel.corpus.dynamic': JSON.stringify({
+      version: 2,
+      mode: 'cloud',
+      feedId: 'default',
+      availableFeeds: [],
+      revision: 1,
+      etag: '"bundle-default-v1"',
+      entries: [passage],
+    }),
+  });
+  const legacyStore = createCorpusStore({ storage: legacyStorage });
+  assert.equal(legacyStore.getMetadata().manifestEtag, null);
+  manifestEtag = '"manifest-v4"';
+  manifestFeeds = {
+    default: { version: 2, revision: 1, etag: '"bundle-default-v1"' },
+  };
+  const legacySync = await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store: legacyStore, fetch: mockFetch });
+  assert.equal(lastManifestIfNoneMatch, null);
+  assert.equal(legacySync.reason, 'up_to_date');
+  assert.equal(legacyStore.getMetadata().manifestEtag, '"manifest-v4"');
+
+  // 7. Switching to another cloud feed clears manifestEtag and etag and omits If-None-Match on /manifest
+  legacyStore.setFeed('curated');
+  assert.equal(legacyStore.getMetadata().etag, null);
+  assert.equal(legacyStore.getMetadata().manifestEtag, null);
+  manifestFeeds = {
+    default: { version: 2, revision: 1, etag: '"bundle-default-v1"' },
+    curated: { version: 2, revision: 1, etag: '"bundle-curated-v1"' },
+  };
+  await syncCorpus({ endpoint: 'https://corpus.typefeel.net/v1', store: legacyStore, fetch: mockFetch });
+  assert.equal(lastManifestIfNoneMatch, null);
 });

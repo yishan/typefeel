@@ -143,6 +143,7 @@ export function createCorpusStore({
           version: fallbackCorpus.version,
           revision: 0,
           etag: null,
+          manifestEtag: null,
           lastChecked: cached.lastChecked || null,
           count: fallbackCorpus.entries.length,
         };
@@ -156,6 +157,7 @@ export function createCorpusStore({
           version: fallbackCorpus.version,
           revision: 0,
           etag: null,
+          manifestEtag: cached?.manifestEtag || null,
           lastChecked: cached?.lastChecked || null,
           count: fallbackCorpus.entries.length,
         };
@@ -168,6 +170,7 @@ export function createCorpusStore({
         feedId: cached.feedId || 'default',
         availableFeeds: cached.availableFeeds || [],
         etag: cached.etag || null,
+        manifestEtag: cached.manifestEtag || null,
         updatedAt: cached.updatedAt || null,
         lastChecked: cached.lastChecked || null,
         count: cached.entries.length,
@@ -187,6 +190,7 @@ export function createCorpusStore({
           updatedAt: prev.updatedAt || null,
           lastChecked: prev.lastChecked || null,
           etag: prev.etag || null,
+          manifestEtag: prev.manifestEtag || null,
           entries: Array.isArray(prev.entries) ? prev.entries : [],
         };
         cached = next;
@@ -205,6 +209,7 @@ export function createCorpusStore({
         updatedAt: feedChanged ? null : (prev.updatedAt || null),
         lastChecked: feedChanged ? null : (prev.lastChecked || null),
         etag: feedChanged ? null : (prev.etag || null),
+        manifestEtag: feedChanged ? null : (prev.manifestEtag || null),
         entries: feedChanged ? [] : (Array.isArray(prev.entries) ? prev.entries : []),
       };
       cached = next;
@@ -229,6 +234,7 @@ export function createCorpusStore({
         feedId: 'default',
         revision: 0,
         etag: null,
+        manifestEtag: null,
         entries: [],
       };
       if (JSON.stringify(prev.availableFeeds || []) === JSON.stringify(normalized)) return;
@@ -237,7 +243,7 @@ export function createCorpusStore({
       try { storage?.setItem(storageKey, JSON.stringify(next)); } catch {}
       listeners.forEach(fn => { try { fn(cached); } catch {} });
     },
-    save(bundle, { etag = null, feedId = 'default' } = {}) {
+    save(bundle, { etag = null, manifestEtag = null, feedId = 'default' } = {}) {
       if (!storage) return false;
       if (!cached) load();
       try {
@@ -250,6 +256,7 @@ export function createCorpusStore({
           updatedAt: bundle.updatedAt || new Date().toISOString(),
           lastChecked: Date.now(),
           etag,
+          manifestEtag,
           entries: bundle.entries,
         };
         storage.setItem(storageKey, JSON.stringify(payload));
@@ -260,10 +267,14 @@ export function createCorpusStore({
         return false;
       }
     },
-    updateLastChecked() {
+    updateLastChecked({ manifestEtag } = {}) {
+      if (!cached) load();
       if (!cached || !storage) return;
       try {
         cached.lastChecked = Date.now();
+        if (manifestEtag) {
+          cached.manifestEtag = manifestEtag;
+        }
         storage.setItem(storageKey, JSON.stringify(cached));
       } catch {
         // Ignore storage errors on metadata touch
@@ -310,15 +321,16 @@ export async function syncCorpus({
 
   try {
     const headers = {};
-    if (meta.etag && meta.isDynamic && meta.feedId === targetFeed) {
-      headers['If-None-Match'] = meta.etag;
+    if (meta.manifestEtag && meta.isDynamic && meta.feedId === targetFeed) {
+      headers['If-None-Match'] = meta.manifestEtag;
     }
 
     const manifestRes = await fetch(manifestUrl, { headers, signal });
 
     // 304 Not Modified
     if (manifestRes.status === 304) {
-      store.updateLastChecked();
+      const nextManifestEtag = manifestRes.headers?.get?.('ETag') || null;
+      store.updateLastChecked(nextManifestEtag ? { manifestEtag: nextManifestEtag } : undefined);
       return { success: true, updated: false, reason: 'not_modified' };
     }
 
@@ -326,6 +338,7 @@ export async function syncCorpus({
       return { success: false, updated: false, reason: 'manifest_fetch_failed', status: manifestRes.status };
     }
 
+    const manifestEtag = manifestRes.headers?.get?.('ETag') || null;
     const manifest = await manifestRes.json();
     if (manifest?.feeds && typeof manifest.feeds === 'object') {
       const feedsList = Object.entries(manifest.feeds).map(([id, f]) => ({
@@ -344,7 +357,7 @@ export async function syncCorpus({
 
     // Check if client already has this revision
     if (meta.isDynamic && meta.feedId === targetFeed && meta.revision >= feedMeta.revision && meta.etag === feedMeta.etag) {
-      store.updateLastChecked();
+      store.updateLastChecked(manifestEtag ? { manifestEtag } : undefined);
       return { success: true, updated: false, reason: 'up_to_date' };
     }
 
@@ -353,7 +366,16 @@ export async function syncCorpus({
       ? feedMeta.url
       : `${endpoint.replace(/\/+$/, '')}/corpora/${targetFeed}.json`;
 
-    const bundleRes = await fetch(bundleUrl, { signal });
+    const bundleHeaders = {};
+    if (meta.etag && meta.isDynamic && meta.feedId === targetFeed) {
+      bundleHeaders['If-None-Match'] = meta.etag;
+    }
+
+    const bundleRes = await fetch(bundleUrl, { headers: bundleHeaders, signal });
+    if (bundleRes.status === 304) {
+      store.updateLastChecked(manifestEtag ? { manifestEtag } : undefined);
+      return { success: true, updated: false, reason: 'not_modified' };
+    }
     if (!bundleRes.ok) {
       return { success: false, updated: false, reason: 'bundle_fetch_failed', status: bundleRes.status };
     }
@@ -370,7 +392,7 @@ export async function syncCorpus({
     }
 
     const etag = bundleRes.headers?.get?.('ETag') || feedMeta.etag || null;
-    const saved = store.save(bundle, { etag, feedId: targetFeed });
+    const saved = store.save(bundle, { etag, manifestEtag, feedId: targetFeed });
     if (!saved) {
       return { success: false, updated: false, reason: 'storage_save_failed' };
     }

@@ -9,7 +9,10 @@ export async function handleCorpus(feedId, request, env) {
   }
 
   const objectKey = `feeds/${feedId}.json`;
-  const object = await env.CORPUS_BUCKET.get(objectKey);
+  const clientEtag = request.headers.get('If-None-Match');
+  const object = clientEtag
+    ? await env.CORPUS_BUCKET.get(objectKey, { onlyIf: request.headers })
+    : await env.CORPUS_BUCKET.get(objectKey);
 
   if (!object) {
     return new Response(JSON.stringify({ error: 'feed_not_found', feedId }), {
@@ -20,8 +23,7 @@ export async function handleCorpus(feedId, request, env) {
 
   const etag = object.httpEtag || `W/"${object.customMetadata?.sha256 || object.version}"`;
 
-  const clientEtag = request.headers.get('If-None-Match');
-  if (clientEtag && clientEtag === etag) {
+  if (!('body' in object) || object.body == null || (clientEtag && clientEtag === etag)) {
     return new Response(null, {
       status: 304,
       headers: {

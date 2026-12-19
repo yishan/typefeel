@@ -3,7 +3,10 @@ import { computeEtag } from '../lib/etag.js';
 const CACHE_CONTROL = 'public, max-age=3600, stale-while-revalidate=86400';
 
 export async function handleManifest(request, env) {
-  const object = await env.CORPUS_BUCKET.get('manifest.json');
+  const clientEtag = request.headers.get('If-None-Match');
+  const object = clientEtag
+    ? await env.CORPUS_BUCKET.get('manifest.json', { onlyIf: request.headers })
+    : await env.CORPUS_BUCKET.get('manifest.json');
 
   if (!object) {
     // If no manifest has been uploaded yet, return an empty template
@@ -26,8 +29,7 @@ export async function handleManifest(request, env) {
 
   const etag = object.httpEtag || `W/"${object.customMetadata?.sha256 || object.version}"`;
 
-  const clientEtag = request.headers.get('If-None-Match');
-  if (clientEtag && clientEtag === etag) {
+  if (!('body' in object) || object.body == null || (clientEtag && clientEtag === etag)) {
     return new Response(null, {
       status: 304,
       headers: {

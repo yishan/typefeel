@@ -51,9 +51,6 @@ export async function handlePublish(request, env) {
     stats[entry.language][entry.length] = (stats[entry.language][entry.length] || 0) + 1;
   }
 
-  const bundleJson = JSON.stringify(bundle, null, 2);
-  const bundleEtag = await computeEtag(bundleJson);
-
   // Read existing manifest or initialize
   let manifest = { schemaVersion: 1, updatedAt: new Date().toISOString(), feeds: {} };
   const existingManifestObj = await env.CORPUS_BUCKET.get('manifest.json');
@@ -64,14 +61,19 @@ export async function handlePublish(request, env) {
       // Use fallback template
     }
   }
+  manifest.feeds ??= {};
 
+  const now = new Date().toISOString();
   const prevFeed = manifest.feeds?.[feedId];
   const revision = bundle.revision || (prevFeed ? prevFeed.revision + 1 : 1);
   bundle.revision = revision;
-  bundle.updatedAt = new Date().toISOString();
+  bundle.updatedAt = now;
+
+  const bundleJson = JSON.stringify(bundle);
+  const bundleEtag = await computeEtag(bundleJson);
 
   // Save corpus bundle to R2
-  await env.CORPUS_BUCKET.put(`feeds/${feedId}.json`, bundleJson, {
+  const putResult = await env.CORPUS_BUCKET.put(`feeds/${feedId}.json`, bundleJson, {
     httpMetadata: {
       contentType: 'application/json; charset=utf-8',
     },
@@ -80,22 +82,23 @@ export async function handlePublish(request, env) {
       revision: String(revision),
     },
   });
+  const storedEtag = putResult?.httpEtag || bundleEtag;
 
   // Update manifest
-  manifest.updatedAt = new Date().toISOString();
+  manifest.updatedAt = now;
   manifest.feeds[feedId] = {
     name: name || prevFeed?.name || feedId,
     description: description || prevFeed?.description || '',
     version: bundle.version || 2,
     revision,
-    etag: bundleEtag,
+    etag: storedEtag,
     languages: Object.keys(stats),
     stats,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
     url: `/v1/corpora/${feedId}.json`,
   };
 
-  const manifestJson = JSON.stringify(manifest, null, 2);
+  const manifestJson = JSON.stringify(manifest);
   await env.CORPUS_BUCKET.put('manifest.json', manifestJson, {
     httpMetadata: {
       contentType: 'application/json; charset=utf-8',
@@ -106,7 +109,7 @@ export async function handlePublish(request, env) {
     success: true,
     feedId,
     revision,
-    etag: bundleEtag,
+    etag: storedEtag,
     stats,
     updatedAt: manifest.updatedAt,
   }), {
