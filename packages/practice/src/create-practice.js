@@ -350,6 +350,9 @@ export function createPractice(React, platform) {
 
     // ---------- session engine ----------
 
+    const LATIN_CHAR_RE = /^(?:[\x20-\x7e]|\p{Script=Latin}\p{M}*)$/u;
+    const BOARD_CHUNK_SIZE = 64;
+
     let nextSessionId = 0;
     function createSession(duration, language = 'en', hints = language === 'en' ? 'off' : 'current', originalText, source = null, exercise = loadExercisePreference(), passageId = null, pronunciation = loadHintPreference()) {
       const mode = exercise.mode;
@@ -357,6 +360,8 @@ export function createPractice(React, platform) {
       const selected = originalText ? { text: originalText, ids: [], passageId }
         : mode === 'passage' ? PracticeCorpus.selectPassage(language, { length: exercise.length, recent: loadRecent().builtin[language], pool }) : practiceText(language, pool);
       const text = selected.text;
+      const target = characters(text);
+      const latinFlags = target.map(ch => LATIN_CHAR_RE.test(ch));
       return {
         id: ++nextSessionId,
         recordId: window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${nextSessionId}`,
@@ -370,8 +375,11 @@ export function createPractice(React, platform) {
         text,
         passageIds: selected.ids, passageId: mode === 'passage' && !source ? selected.passageId : null,
         mode, length: exercise.length,
-        target: characters(text),
+        target,
+        latinFlags,
         typed: '',
+        typedChars: [],
+        correctCount: 0,
         keystrokes: 0,
         wrongKeys: 0,
         startAt: null,
@@ -399,7 +407,7 @@ export function createPractice(React, platform) {
 
     function sessionStats(session) {
       const ms = sessionElapsed(session);
-      const correct = countCorrect(session.text, session.typed);
+      const correct = session.correctCount;
       const accuracy = session.keystrokes > 0
         ? (session.keystrokes - session.wrongKeys) / session.keystrokes
         : 1;
@@ -411,7 +419,7 @@ export function createPractice(React, platform) {
     function finishSession(session, elapsed) {
       const raw = elapsed != null ? elapsed : sessionElapsed(session);
       const ms = Math.max(1, session.mode === 'passage' ? raw : Math.min(raw, session.duration * 1000));
-      const correct = countCorrect(session.text, session.typed);
+      const correct = session.correctCount;
       const accuracy = session.keystrokes > 0
         ? (session.keystrokes - session.wrongKeys) / session.keystrokes
         : 0;
@@ -448,17 +456,35 @@ export function createPractice(React, platform) {
     function reconcileText(session, value, now) {
       session = checkDeadline(session, now);
       if (session.result) return session;
-      const { after, start, inserted, changed } = textEdit(session.typed, value, session.target.length);
+      const target = session.target;
+      const before = session.typedChars || characters(session.typed);
+      const { after, start, oldEnd, newEnd, inserted, changed, truncated } = textEdit(session.typed, value, target.length, before);
       if (!changed) return session;
+      let correctCount = typeof session.correctCount === 'number' ? session.correctCount : countCorrect(session.text, session.typed);
+      const sameLength = oldEnd === newEnd;
+      const affectedOldEnd = sameLength ? oldEnd : before.length;
+      const affectedNewEnd = sameLength ? newEnd : after.length;
+      for (let i = start; i < affectedOldEnd; i++) {
+        if (before[i] === target[i]) correctCount -= 1;
+      }
+      for (let i = start; i < affectedNewEnd; i++) {
+        if (after[i] === target[i]) correctCount += 1;
+      }
+      let addedWrong = 0;
+      for (let i = 0; i < inserted.length; i++) {
+        if (inserted[i] !== target[start + i]) addedWrong += 1;
+      }
       const next = {
         ...session,
-        typed: after.join(''),
+        typed: truncated ? after.join('') : value,
+        typedChars: after,
+        correctCount,
         keystrokes: session.keystrokes + inserted.length,
-        wrongKeys: session.wrongKeys + inserted.filter((char, i) => char !== session.target[start + i]).length,
+        wrongKeys: session.wrongKeys + addedWrong,
         startAt: session.startAt == null && inserted.length ? now : session.startAt,
         nowMs: now,
       };
-      return after.length >= session.target.length ? finishSession(next) : next;
+      return after.length >= target.length ? finishSession(next) : next;
     }
 
     // ---------- styles ----------
@@ -466,19 +492,37 @@ export function createPractice(React, platform) {
 
     // ---------- board ----------
 
-    function revealCaret(viewport) {
-      if (!viewport) return;
+    function revealCaret(viewport, cache) {
+      if (!viewport) return null;
       const caret = viewport.querySelector('[data-input-anchor]');
       const first = viewport.querySelector('.tp-char');
-      if (!caret || !first) return;
-      const lineHeight = parseFloat(window.getComputedStyle(viewport).lineHeight);
-      if (!Number.isFinite(lineHeight) || lineHeight <= 0) return;
+      if (!caret || !first) return null;
+      let lineHeight = cache?.lineHeight;
+      if (!Number.isFinite(lineHeight) || lineHeight <= 0) {
+        lineHeight = parseFloat(window.getComputedStyle(viewport).lineHeight);
+        if (!Number.isFinite(lineHeight) || lineHeight <= 0) return null;
+        if (cache) cache.lineHeight = lineHeight;
+      }
       // Align every new row immediately, including backtracking and the last
       // row. The board's padding reserves one history row and four future rows.
       // Rounding ignores mixed-script glyph/reading offsets within one line.
-      const row = Math.max(0, Math.round((caret.getBoundingClientRect().top - first.getBoundingClientRect().top) / lineHeight));
+      const caretRect = caret.getBoundingClientRect();
+      const firstTop = first.getBoundingClientRect().top;
+      const bounds = viewport.getBoundingClientRect();
+      const prevScrollTop = viewport.scrollTop;
+      const maxScroll = Number.isFinite(viewport.scrollHeight) && Number.isFinite(viewport.clientHeight)
+        ? Math.max(0, viewport.scrollHeight - viewport.clientHeight) : Infinity;
+      const row = Math.max(0, Math.round((caretRect.top - firstTop) / lineHeight));
       const offset = row * lineHeight;
-      if (Math.abs(viewport.scrollTop - offset) > .5) viewport.scrollTop = offset;
+      let scrollDelta = 0;
+      if (Math.abs(prevScrollTop - offset) > .5) {
+        viewport.scrollTop = offset;
+        scrollDelta = Math.max(0, Math.min(maxScroll, offset)) - prevScrollTop;
+      }
+      return {
+        bounds,
+        rect: { left: caretRect.left, top: caretRect.top - scrollDelta, height: caretRect.height },
+      };
     }
 
     function revealInputRegion(viewport) {
@@ -497,51 +541,88 @@ export function createPractice(React, platform) {
       }
     }
 
-    function positionInput(viewport, input, preview) {
+    function positionInput(viewport, input, preview, cache, metrics) {
       if (!viewport || !input) return;
-      const anchor = viewport.querySelector('[data-input-anchor]');
-      if (!anchor) return;
-      const bounds = viewport.getBoundingClientRect();
-      const rect = anchor.getBoundingClientRect();
+      let bounds = metrics?.bounds;
+      let rect = metrics?.rect;
+      if (!bounds || !rect) {
+        const anchor = viewport.querySelector('[data-input-anchor]');
+        if (!anchor) return;
+        bounds = viewport.getBoundingClientRect();
+        rect = anchor.getBoundingClientRect();
+      }
       const left = Math.max(12, Math.min(rect.left, bounds.right - 4, window.innerWidth - 16));
       const top = Math.max(12, Math.min(rect.top, bounds.bottom - 24, window.innerHeight - 28));
-      placeFixed(input, left, top);
-      if (preview) placeFixed(preview, Math.min(left, Math.max(12, window.innerWidth - 160)), Math.min(top + rect.height + 2, window.innerHeight - 48));
+      placeFixed(input, left, top, cache);
+      if (preview) placeFixed(preview, Math.min(left, Math.max(12, window.innerWidth - 160)), Math.min(top + rect.height + 2, window.innerHeight - 48), cache);
     }
 
     // Places a position: fixed element at viewport coordinates. A pane host
     // (the container query on .tp-root, Obsidian's contained leaves) becomes
     // the containing block of fixed elements; correct by the measured offset so
     // the native IME window opens at the caret.
-    function placeFixed(element, left, top) {
+    function placeFixed(element, left, top, cache) {
+      if (cache?.fixedOffset) {
+        element.style.left = `${left - cache.fixedOffset.dx}px`;
+        element.style.top = `${top - cache.fixedOffset.dy}px`;
+        return;
+      }
       element.style.left = `${left}px`;
       element.style.top = `${top}px`;
       const placed = element.getBoundingClientRect();
       const dx = placed.left - left;
       const dy = placed.top - top;
-      if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
-        element.style.left = `${left - dx}px`;
-        element.style.top = `${top - dy}px`;
+      if (Number.isFinite(dx) && Number.isFinite(dy)) {
+        if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+          element.style.left = `${left - dx}px`;
+          element.style.top = `${top - dy}px`;
+          if (cache) cache.fixedOffset = { dx, dy };
+        } else if (cache) {
+          cache.fixedOffset = { dx: 0, dy: 0 };
+        }
       }
     }
 
-    const TextBoard = React.memo(function TextBoard({ text, typed, caretIndex, finished, annotations, hints }) {
+    const TextBoard = React.memo(function TextBoard({ text, target, typed, typedChars, latinFlags, caretIndex, finished, annotations, hints }) {
+      const targetChars = target || characters(text);
+      const enteredChars = typedChars || characters(typed);
+      const total = targetChars.length + 1;
+      const chunks = [];
+      for (let start = 0; start < total; start += BOARD_CHUNK_SIZE) {
+        const end = Math.min(total, start + BOARD_CHUNK_SIZE);
+        const hasCaret = caretIndex >= start && caretIndex < end;
+        chunks.push(h(TextBoardChunk, {
+          key: start,
+          start,
+          end,
+          target: targetChars,
+          typedChars: enteredChars,
+          latinFlags,
+          localCaret: hasCaret ? caretIndex : -1,
+          finished: hasCaret ? finished : false,
+          annotations,
+          hints,
+        }));
+      }
+      return h('div', { className: 'tp-board' }, chunks);
+    });
+
+    const TextBoardChunk = React.memo(function TextBoardChunk({ start, end, target, typedChars, latinFlags, localCaret, finished, annotations, hints }) {
       const nodes = [];
-      const target = characters(text);
-      const entered = characters(typed);
-      for (let i = 0; i <= target.length; i++) {
+      for (let i = start; i < end; i++) {
         const ch = target[i] || '\u200b';
         // Latin text, digits and ASCII punctuation use the same metrics in all
         // languages; Han characters and their ruby readings keep their fonts.
-        let className = 'tp-char' + (/^(?:[\x20-\x7e]|\p{Script=Latin}\p{M}*)$/u.test(ch) ? ' tp-latin' : '');
-        if (i < entered.length) {
-          className += entered[i] === ch ? ' correct' : ' wrong';
+        const isLatin = latinFlags ? Boolean(latinFlags[i]) : LATIN_CHAR_RE.test(ch);
+        let className = isLatin ? 'tp-char tp-latin' : 'tp-char';
+        if (i < typedChars.length) {
+          className += typedChars[i] === ch ? ' correct' : ' wrong';
         }
-        if (i === caretIndex && !finished) className += ' caret';
-        const character = h('span', { className, key: i, 'data-input-anchor': i === caretIndex ? '' : undefined }, ch);
+        if (i === localCaret && !finished) className += ' caret';
+        const character = h('span', { className, key: i, 'data-input-anchor': i === localCaret ? '' : undefined }, ch);
         const token = annotations && annotations[i];
         if (hints !== 'off' && token && token.reading) {
-          const visible = hints === 'all' || i === caretIndex;
+          const visible = hints === 'all' || i === localCaret;
           nodes.push(h('ruby', { className: 'tp-ruby', key: i }, character,
             h('rt', { className: 'tp-reading' + (visible ? '' : ' tp-reading-hidden') + (token.shuangpin ? ' tp-shuangpin' : ''),
               'aria-hidden': !visible, title: token.readingFallback ? t('pinyinFallback') : undefined,
@@ -550,7 +631,24 @@ export function createPractice(React, platform) {
           ));
         } else nodes.push(character);
       }
-      return h('div', { className: 'tp-board' }, nodes);
+      return nodes;
+    }, function textBoardChunkEqual(prev, next) {
+      if (prev.start !== next.start || prev.end !== next.end
+        || prev.target !== next.target || prev.latinFlags !== next.latinFlags
+        || prev.localCaret !== next.localCaret || prev.finished !== next.finished
+        || prev.annotations !== next.annotations || prev.hints !== next.hints) return false;
+      const prevTyped = prev.typedChars;
+      const nextTyped = next.typedChars;
+      if (prevTyped === nextTyped) return true;
+      const start = prev.start;
+      const end = prev.end;
+      const prevLen = Math.max(0, Math.min(prevTyped.length, end) - start);
+      const nextLen = Math.max(0, Math.min(nextTyped.length, end) - start);
+      if (prevLen !== nextLen) return false;
+      for (let i = 0; i < prevLen; i++) {
+        if (prevTyped[start + i] !== nextTyped[start + i]) return false;
+      }
+      return true;
     });
 
     function Stat({ label, value, unit, accent, description }) {
@@ -691,6 +789,7 @@ export function createPractice(React, platform) {
       const shortcutHandlerRef = React.useRef(null);
       const previewRef = React.useRef(null);
       const viewportRef = React.useRef(null);
+      const layoutCacheRef = React.useRef({ lineHeight: null, fixedOffset: null });
       const sessionRef = React.useRef(session);
       const focusAfterRestart = React.useRef(false);
       const recordsRef = React.useRef(records);
@@ -703,8 +802,8 @@ export function createPractice(React, platform) {
         return next;
       }
 
-      function position() {
-        positionInput(viewportRef.current, inputRef.current, previewRef.current);
+      function position(metrics) {
+        positionInput(viewportRef.current, inputRef.current, previewRef.current, layoutCacheRef.current, metrics);
       }
 
       React.useLayoutEffect(() => {
@@ -823,6 +922,8 @@ export function createPractice(React, platform) {
       }, []);
 
       React.useLayoutEffect(() => {
+        layoutCacheRef.current.lineHeight = null;
+        layoutCacheRef.current.fixedOffset = null;
         if (viewportRef.current) viewportRef.current.scrollTop = 0;
         if (focusAfterRestart.current) {
           focusAfterRestart.current = false;
@@ -831,8 +932,8 @@ export function createPractice(React, platform) {
       }, [session.id]);
 
       React.useLayoutEffect(() => {
-        revealCaret(viewportRef.current);
-        position();
+        const metrics = revealCaret(viewportRef.current, layoutCacheRef.current);
+        position(metrics);
       }, [session.id, session.typed, session.annotations, caretIndex, composition.text]);
 
       React.useEffect(() => {
@@ -853,19 +954,27 @@ export function createPractice(React, platform) {
         const viewport = viewportRef.current;
         if (!viewport) return undefined;
         const resize = () => {
-          revealCaret(viewport);
+          layoutCacheRef.current.lineHeight = null;
+          layoutCacheRef.current.fixedOffset = null;
+          const metrics = revealCaret(viewport, layoutCacheRef.current);
           if (document.activeElement === inputRef.current) {
             revealInputRegion(viewport);
+            position();
+          } else {
+            position(metrics);
           }
+        };
+        const scroll = event => {
+          if (event?.target !== viewport) layoutCacheRef.current.fixedOffset = null;
           position();
         };
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
         if (observer) observer.observe(viewport);
-        window.addEventListener('scroll', position, true);
+        window.addEventListener('scroll', scroll, true);
         window.addEventListener('resize', resize);
         return () => {
           if (observer) observer.disconnect();
-          window.removeEventListener('scroll', position, true);
+          window.removeEventListener('scroll', scroll, true);
           window.removeEventListener('resize', resize);
         };
       }, []);
@@ -1176,6 +1285,11 @@ export function createPractice(React, platform) {
       function updateCaret(element) {
         if (!element || compositionRef.current.active) return;
         const end = element.selectionEnd == null ? element.value.length : element.selectionEnd;
+        const current = sessionRef.current;
+        if (end === element.value.length && element.value === current.typed) {
+          setCaretIndex(current.typedChars.length);
+          return;
+        }
         setCaretIndex(characters(element.value.slice(0, end)).length);
       }
 
@@ -1468,7 +1582,7 @@ export function createPractice(React, platform) {
       const speedUnit = t(isIme ? 'statsCpm' : 'statsWpm');
       const shownAccuracy = Math.round((result ? result.accuracy : stats.accuracy) * 100);
       const remaining = Math.max(0, Math.ceil((session.duration * 1000 - stats.ms) / 1000));
-      const progress = Math.max(0, Math.min(1, session.mode === 'passage' ? characters(session.typed).length / session.target.length : stats.ms / (session.duration * 1000)));
+      const progress = Math.max(0, Math.min(1, session.mode === 'passage' ? session.typedChars.length / session.target.length : stats.ms / (session.duration * 1000)));
       const bestForDuration = best[recordKey(session.language, session.duration, session.hints, PracticeCorpus.CORPUS_VERSION, session.source ? 'local' : 'builtin', session)] || null;
       const legacy = !isIme && !session.source && legacyBest[session.duration];
       const isPassage = session.mode === 'passage';
@@ -1528,7 +1642,10 @@ export function createPractice(React, platform) {
               h('div', { className: 'tp-viewport', ref: viewportRef, tabIndex: -1 },
                 h(TextBoard, {
                   text: session.text,
+                  target: session.target,
                   typed: session.typed,
+                  typedChars: session.typedChars,
+                  latinFlags: session.latinFlags,
                   caretIndex: composition.active ? compositionRef.current.anchor : caretIndex,
                   finished: Boolean(result),
                   annotations: session.annotations,
@@ -1558,7 +1675,8 @@ export function createPractice(React, platform) {
                 onFocus: (event) => {
                   setFocused(true);
                   void prepareSound();
-                  revealCaret(viewportRef.current);
+                  layoutCacheRef.current.fixedOffset = null;
+                  revealCaret(viewportRef.current, layoutCacheRef.current);
                   revealInputRegion(viewportRef.current);
                   position();
                 },

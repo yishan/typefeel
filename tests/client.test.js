@@ -326,8 +326,14 @@ function mountDefaultClient(locale, initialStorage = {}, failSave = false, loadC
     pinyinPreview: () => find(node => node.props.className === 'tp-pinyin-preview')?.props['aria-label'],
     pinyinPreviewText: () => findAll(node => node.type === 'ruby', find(node => node.props.className === 'tp-pinyin-preview')).map(node => node.children[0]).join(''),
     renderedReadings() {
+      const expand = node => {
+        if (!node || typeof node !== 'object') return node;
+        if (Array.isArray(node)) return node.map(expand);
+        if (typeof node.type === 'function') return expand(node.type(node.props));
+        return node.children ? { ...node, children: node.children.map(expand) } : node;
+      };
       const board = find(node => typeof node.props.text === 'string');
-      return findAll(node => node.type === 'rt', board.type(board.props));
+      return findAll(node => node.type === 'rt', expand(board));
     },
     hintError: () => find(node => node.props.role === 'status', find(node => node.props.className === 'tp-sound-status tp-hint-status'))?.children[0],
     subtitle: () => {
