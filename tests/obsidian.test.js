@@ -83,7 +83,7 @@ test('Obsidian release files agree with the manifest', async () => {
   assert.equal(versions[manifest.version], manifest.minAppVersion, 'versions.json maps each release to its minimum app version');
   for (const file of ['README.md', 'README.zh-CN.md']) {
     const readme = await readFile(source + file, 'utf8');
-    assert.match(readme, /community\.obsidian\.md\/plugins\/typefeel/);
+    assert.match(readme, /community\.obsidian\.md\/plugins\/typefeel/, `${file} links the community plugin listing`);
     assert.match(readme, /github\.com\/yishan\/typefeel\)/, `${file} links the source repository`);
     assert.ok(readme.includes(manifest.minAppVersion), `${file} states the minimum Obsidian version`);
   }
