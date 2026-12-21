@@ -15,8 +15,10 @@
     {
       "src": "/(.*)",
       "headers": {
+        "Content-Security-Policy": "default-src 'self'; script-src 'self' 'sha256-KjH90o63H3s95BeACdVX4zcXUXn4V8WUKoiON+kBQ40=' https://va.vercel-scripts.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https://typefeel-corpus-worker.liyishan.workers.dev https://vitals.vercel-insights.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
         "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "strict-origin-when-cross-origin"
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
       },
       "continue": true
     },
