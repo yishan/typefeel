@@ -1,12 +1,9 @@
 import { build } from 'esbuild';
 import { readFile, readdir, writeFile, mkdir, cp, rm } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve, relative } from 'node:path';
 import { validateCorpus } from './check-corpus.mjs';
-import { CSS as practiceCSS } from '../packages/practice/src/styles.js';
-import { CSS as gameCSS } from '../packages/practice/src/game/styles.js';
-import { obsidianStyles } from '../packages/obsidian-plugin/src/theme.js';
+import { buildObsidian, createBrowserOptions, createBundledAudioPlugin, loadAudioBundle } from './build-obsidian.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = resolve(root, 'packages/dsh-plugin');
@@ -26,20 +23,9 @@ function track(result, target) {
   }
 }
 
-const audioManifest = JSON.parse(await readFile(resolve(root, 'assets/audio/kbsim/manifest.json'), 'utf8'));
-const samples = {};
-for (const file of audioManifest.files.filter(item => item.path.endsWith('.mp3'))) {
-  const data = await readFile(resolve(root, 'assets/audio/kbsim', file.path));
-  if (createHash('sha256').update(data).digest('hex') !== file.sha256) throw new Error(`Audio checksum mismatch: ${file.path}`);
-  const [pack, , name] = file.path.split('/');
-  (samples[pack] ??= {})[name.replace('.mp3', '')] = data.toString('base64');
-}
-const audioSource = `export { createAudioPlayer } from './packages/practice/src/audio-player.js';\nexport const samples = ${JSON.stringify(samples)};`;
-const browserOptions = { absWorkingDir: root, bundle: true, platform: 'browser', target: 'es2022', charset: 'utf8', legalComments: 'inline', metafile: true };
-const bundledAudio = { name: 'bundled-audio', setup(builder) {
-  builder.onResolve({ filter: /^typefeel:audio$/ }, () => ({ path: 'audio', namespace: 'typefeel' }));
-  builder.onLoad({ filter: /.*/, namespace: 'typefeel' }, () => ({ contents: audioSource, resolveDir: root, loader: 'js' }));
-} };
+const { audioManifest, audioSource } = await loadAudioBundle(root);
+const browserOptions = createBrowserOptions(root);
+const bundledAudio = createBundledAudioPlugin(root, audioSource);
 
 async function pluginBuild() {
   const out = resolve(root, 'dist/dsh-plugin');
@@ -110,25 +96,9 @@ async function obsidianBuild() {
   const out = resolve(root, 'dist/obsidian-plugin');
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
-  const result = await build({ ...browserOptions, entryPoints: ['packages/obsidian-plugin/src/main.js'],
-    format: 'cjs', minify: true, write: false, loader: { '.svg': 'dataurl' },
-    external: ['obsidian'], define: { 'process.env.NODE_ENV': '"production"' }, plugins: [bundledAudio] });
+  const result = await buildObsidian({ root, outDir: out, audioSource, bundledAudio });
   track(result, 'obsidian');
   if (graphs.obsidian.some(path => /packages\/dsh-plugin\/|apps\/web\//.test(path))) throw new Error('Obsidian build includes another adapter');
-  if (graphs.obsidian.some(path => path.startsWith('node:'))) throw new Error('Obsidian build uses Node APIs');
-  for (const output of Object.values(result.metafile.outputs)) {
-    if (output.imports.some(item => item.path !== 'obsidian')) throw new Error('External Obsidian runtime dependency');
-  }
-  let code = result.outputFiles[0].text;
-  if (/\(\?<[=!]/.test(code)) throw new Error('Regular expression lookbehind is unsupported before iOS 16.4');
-  // Obsidian automated reviewer rejects createElement('script') as dynamic code injection.
-  // React 19 DOM includes hoistable script handlers that Type Feel never uses.
-  code = code
-    .replace(/createElement\((['"])script\1\)/g, 'createElement($1template$1)')
-    .replace(/innerHTML\s*=\s*(['"])<script><\/script>\1/g, 'innerHTML=$1<template></template>$1');
-  if (/createElement\s*\(\s*['"]script['"]\s*\)/.test(code)) throw new Error('Obsidian build contains createElement("script")');
-  await writeFile(resolve(out, 'main.js'), '// Generated from typefeel; do not edit. Source: https://github.com/yishan/typefeel\n' + code);
-  await writeFile(resolve(out, 'styles.css'), '/* Generated from typefeel; do not edit. */\n' + obsidianStyles(practiceCSS + gameCSS));
   await cp(resolve(source, 'manifest.json'), resolve(out, 'manifest.json'));
   await cp(resolve(root, 'LICENSE'), resolve(out, 'LICENSE'));
 }

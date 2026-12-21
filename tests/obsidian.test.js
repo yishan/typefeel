@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { access, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import vm from 'node:vm';
 import { CSS as practiceCSS } from '../packages/practice/src/styles.js';
 import { CSS as gameCSS } from '../packages/practice/src/game/styles.js';
@@ -10,7 +14,11 @@ import { obsidianTheme, obsidianStyles } from '../packages/obsidian-plugin/src/t
 import { scopeCSS } from '../packages/obsidian-plugin/src/scope-css.js';
 import { containedLayout } from '../packages/practice/src/host-layout.js';
 import * as platform from '../packages/obsidian-plugin/src/platform.js';
+import { createBrowserOptions, sanitizeObsidianCode } from '../scripts/build-obsidian.mjs';
+import { createExportPackageJson, stageObsidianExport } from '../scripts/export-obsidian.mjs';
 
+const execFileAsync = promisify(execFile);
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const dist = fileURLToPath(new URL('../dist/obsidian-plugin/', import.meta.url));
 const source = fileURLToPath(new URL('../packages/obsidian-plugin/', import.meta.url));
 
@@ -205,4 +213,99 @@ test('Obsidian styles scope every shared rule to the view host without touching 
     .map(selector => selector.trim()).filter(selector => selector && !selector.startsWith('@'));
   const unscoped = selectors.filter(selector => !selector.split(/,\s*(?![^()]*\))/).every(part => part.startsWith('.typefeel-host')));
   assert.deepEqual(unscoped, ['.workspace-leaf-content[data-type="typefeel"] > .view-content']);
+});
+
+test('exported Obsidian package.json syncs all six dependency versions from root package.json', async () => {
+  const rootPkg = JSON.parse(await readFile(resolve(repoRoot, 'package.json'), 'utf8'));
+  const manifest = JSON.parse(await readFile(source + 'manifest.json', 'utf8'));
+  const exported = createExportPackageJson(rootPkg, manifest);
+  assert.equal(exported.scripts.build, 'node build.mjs');
+  assert.equal(exported.dependencies.react, rootPkg.devDependencies.react);
+  assert.equal(exported.dependencies['react-dom'], rootPkg.devDependencies['react-dom']);
+  assert.equal(exported.devDependencies.esbuild, rootPkg.devDependencies.esbuild);
+  assert.equal(exported.devDependencies['mdast-util-from-markdown'], rootPkg.devDependencies['mdast-util-from-markdown']);
+  assert.equal(exported.devDependencies['pinyin-pro'], rootPkg.devDependencies['pinyin-pro']);
+  assert.equal(exported.devDependencies['to-jyutping'], rootPkg.devDependencies['to-jyutping']);
+
+  const bumped = {
+    ...rootPkg,
+    devDependencies: { ...rootPkg.devDependencies, esbuild: '9.9.9', react: '20.0.0' },
+  };
+  const updated = createExportPackageJson(bumped, manifest);
+  assert.equal(updated.devDependencies.esbuild, '9.9.9');
+  assert.equal(updated.dependencies.react, '20.0.0');
+
+  for (const name of ['react', 'react-dom', 'esbuild', 'mdast-util-from-markdown', 'pinyin-pro', 'to-jyutping']) {
+    const devDependencies = { ...rootPkg.devDependencies };
+    delete devDependencies[name];
+    assert.throws(
+      () => createExportPackageJson({ ...rootPkg, devDependencies }, manifest),
+      new RegExp(name),
+      `missing ${name} must throw`,
+    );
+  }
+});
+
+test('shared Obsidian build module enforces browser options and code safety checks', () => {
+  const options = createBrowserOptions(repoRoot);
+  assert.equal(options.charset, 'utf8');
+  assert.equal(options.legalComments, 'inline');
+
+  assert.throws(() => sanitizeObsidianCode('const r = /(?<=a)b/;'), /lookbehind/);
+  assert.throws(() => sanitizeObsidianCode('const r = /(?<!a)b/;'), /lookbehind/);
+  assert.equal(
+    sanitizeObsidianCode('document.createElement("script");el.innerHTML="<script></script>";'),
+    'document.createElement("template");el.innerHTML="<template></template>";',
+  );
+  assert.throws(
+    () => sanitizeObsidianCode('document.createElement( "script" );'),
+    /createElement\("script"\)/,
+  );
+});
+
+test('standalone Obsidian export builds main.js and styles.css identically to dist/obsidian-plugin', async () => {
+  const staging = await mkdtemp(join(tmpdir(), 'typefeel-obsidian-export-'));
+  try {
+    await stageObsidianExport({ destination: staging, revision: 'test-revision' });
+
+    const [sharedModule, exportedBuildScript] = await Promise.all([
+      readFile(resolve(repoRoot, 'scripts/build-obsidian.mjs'), 'utf8'),
+      readFile(resolve(staging, 'build.mjs'), 'utf8'),
+    ]);
+    assert.equal(exportedBuildScript, sharedModule, 'exported build.mjs must be copied verbatim');
+
+    const rootPkg = JSON.parse(await readFile(resolve(repoRoot, 'package.json'), 'utf8'));
+    const exportedPkg = JSON.parse(await readFile(resolve(staging, 'package.json'), 'utf8'));
+    assert.equal(exportedPkg.scripts.build, 'node build.mjs');
+    for (const name of ['react', 'react-dom']) {
+      assert.equal(exportedPkg.dependencies[name], rootPkg.devDependencies[name]);
+    }
+    for (const name of ['esbuild', 'mdast-util-from-markdown', 'pinyin-pro', 'to-jyutping']) {
+      assert.equal(exportedPkg.devDependencies[name], rootPkg.devDependencies[name]);
+    }
+
+    for (const forbidden of ['scripts/check-corpus.mjs', 'packages/dsh-plugin', 'apps/web']) {
+      await assert.rejects(access(resolve(staging, forbidden)), { code: 'ENOENT' }, `${forbidden} must not be exported`);
+    }
+
+    await rm(resolve(staging, 'main.js'));
+    await rm(resolve(staging, 'styles.css'));
+    await symlink(resolve(repoRoot, 'node_modules'), resolve(staging, 'node_modules'), 'dir');
+
+    const { stdout } = await execFileAsync(process.execPath, ['build.mjs'], { cwd: staging });
+    assert.match(stdout, /Built main\.js and styles\.css/);
+
+    const [distJs, distCss, standaloneJs, standaloneCss] = await Promise.all([
+      readFile(resolve(dist, 'main.js'), 'utf8'),
+      readFile(resolve(dist, 'styles.css'), 'utf8'),
+      readFile(resolve(staging, 'main.js'), 'utf8'),
+      readFile(resolve(staging, 'styles.css'), 'utf8'),
+    ]);
+    assert.equal(standaloneJs, distJs, 'standalone build.mjs must produce identical main.js');
+    assert.equal(standaloneCss, distCss, 'standalone build.mjs must produce identical styles.css');
+    assert.ok(!/\(\?<[=!]/.test(standaloneJs), 'standalone main.js must not contain regex lookbehind');
+    assert.ok(!/createElement\s*\(\s*['"]script['"]\s*\)/.test(standaloneJs), 'standalone main.js must not contain createElement("script")');
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 });
