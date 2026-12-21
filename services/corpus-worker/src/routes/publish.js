@@ -1,4 +1,4 @@
-import { validateCorpus } from '../lib/validator.js';
+import { validateCorpusBundle } from '../../../../packages/practice/src/corpus-validator.js';
 import { computeEtag } from '../lib/etag.js';
 
 async function timingSafeEqualStrings(a, b) {
@@ -58,7 +58,7 @@ export async function handlePublish(request, env) {
   }
 
   // Validate bundle content
-  const validation = validateCorpus(bundle);
+  const validation = validateCorpusBundle(bundle, { checkProgression: true });
   if (!validation.valid) {
     return new Response(JSON.stringify({
       error: 'validation_failed',
