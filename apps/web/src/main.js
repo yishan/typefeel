@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Analytics } from '@vercel/analytics/react';
 import { createPractice } from '../../../packages/practice/src/create-practice.js';
 import { createCorpusStore, syncCorpus } from '../../../packages/practice/src/corpus-sync.js';
 import { createLocale, initialLanguage, initialTheme } from './preferences.js';
@@ -203,4 +202,4 @@ function App() {
       mode === 'game' ? h(GamePage, { language, storage, Navigation: ModeSwitch, Settings: WebSettings, loadAudio: webPlatform.loadAudio }) : h(TypingPage)),
     h(OnboardingPill, { language }));
 }
-createRoot(document.getElementById('app')).render(h(React.Fragment, null, h(App), h(Analytics)));
+createRoot(document.getElementById('app')).render(h(App));

@@ -53,6 +53,12 @@ test('static web artifact has no DSH carrier, remote CDN or local source depende
   }
   const notices = await readFile(new URL('../dist/web/THIRD_PARTY_NOTICES.txt', import.meta.url), 'utf8');
   for (const library of ['react', 'react-dom', 'pinyin-pro', 'to-jyutping', 'kbsim']) assert.ok(notices.includes(library));
+  const headers = await readFile(new URL('../dist/web/_headers', import.meta.url), 'utf8');
+  assert.match(headers, /Cache-Control:\s*public,\s*max-age=31536000,\s*immutable/);
+  assert.match(headers, /X-Content-Type-Options:\s*nosniff/);
+  assert.match(headers, /Referrer-Policy:\s*strict-origin-when-cross-origin/);
+  const rootEntries = await readdir(new URL('../dist/web', import.meta.url));
+  assert.equal(rootEntries.includes('.DS_Store'), false);
 });
 
 test('web and DSH share the game implementation without pulling web shell dependencies into the plugin', async () => {

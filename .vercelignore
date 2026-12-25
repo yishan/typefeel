@@ -1,7 +1,0 @@
-node_modules
-dist
-.git
-.vercel
-.env*
-.DS_Store
-*.log
