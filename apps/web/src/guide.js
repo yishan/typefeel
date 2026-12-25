@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Analytics } from '@vercel/analytics/react';
 import { createLocale, initialLanguage, initialTheme } from './preferences.js';
 import { GUIDE_COPY } from './guide-copy.js';
 import './guide.css';
@@ -326,4 +325,4 @@ function GuideApp() {
   );
 }
 
-createRoot(document.getElementById('app')).render(h(React.Fragment, null, h(GuideApp), h(Analytics)));
+createRoot(document.getElementById('app')).render(h(GuideApp));

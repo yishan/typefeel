@@ -98,7 +98,10 @@ async function webBuild() {
   const guideTemplate = await readFile(resolve(root, 'apps/web/guide.html'), 'utf8');
   await mkdir(resolve(out, 'guide'), { recursive: true });
   await writeFile(resolve(out, 'guide/index.html'), guideTemplate.replace('<!-- GUIDE -->', `${guideCss ? `<link rel="stylesheet" href="${guideCss}">` : ''}\n<script type="module" src="${guideScript}"></script>`));
-  await cp(resolve(root, 'apps/web/public'), out, { recursive: true });
+  await cp(resolve(root, 'apps/web/public'), out, {
+    recursive: true,
+    filter: src => !src.endsWith('/.DS_Store'),
+  });
   await cp(resolve(root, 'LICENSE'), resolve(out, 'LICENSE.txt'));
 }
 
