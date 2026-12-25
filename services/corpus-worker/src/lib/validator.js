@@ -9,17 +9,33 @@ export const PASSAGE_LENGTHS = {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter('en', { granularity: 'word' });
+const EMOJI_OR_KEYCAP = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
+const SAFE_BMP_GRAPHEMES = /^[\u0020-\u007E\u2018\u2019\u201C\u201D\u3001\u3002\u300A-\u300F\u4E00-\u9FFF\uFF01\uFF08\uFF09\uFF0C\uFF1A\uFF1B\uFF1F]*$/;
 
 export function measure(text, language) {
-  return language === 'en'
-    ? [...words.segment(text)].filter(part => part.isWordLike).length
-    : [...graphemes.segment(text)].length;
+  if (language === 'en') {
+    let count = 0;
+    for (const part of words.segment(text)) {
+      if (part.isWordLike) count++;
+    }
+    return count;
+  }
+  if (SAFE_BMP_GRAPHEMES.test(text)) return text.length;
+  let count = 0;
+  for (const _ of graphemes.segment(text)) count++;
+  return count;
 }
 
 export function normalizeText(text, language) {
-  let value = [...graphemes.segment(text.normalize('NFC'))]
-    .map(({ segment }) => (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(segment) ? ' ' : segment))
-    .join('');
+  const nfc = text.normalize('NFC');
+  let value = nfc;
+  if (EMOJI_OR_KEYCAP.test(nfc)) {
+    let out = '';
+    for (const { segment } of graphemes.segment(nfc)) {
+      out += EMOJI_OR_KEYCAP.test(segment) ? ' ' : segment;
+    }
+    value = out;
+  }
 
   value = value
     .replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, '')
@@ -144,9 +160,16 @@ export function validateCorpus(data) {
   }
 
   // Family progression check: medium must start with short, long must start with medium
-  const families = new Set(validEntries.map(e => e.family));
-  for (const family of families) {
-    const variants = validEntries.filter(e => e.family === family);
+  const byFamily = new Map();
+  for (const entry of validEntries) {
+    let variants = byFamily.get(entry.family);
+    if (!variants) {
+      variants = [];
+      byFamily.set(entry.family, variants);
+    }
+    variants.push(entry);
+  }
+  for (const [family, variants] of byFamily) {
     const short = variants.find(e => e.length === 'short');
     const medium = variants.find(e => e.length === 'medium');
     const long = variants.find(e => e.length === 'long');

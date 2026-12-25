@@ -7,9 +7,21 @@ export const LENGTHS = PASSAGE_LENGTHS.short;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter('en', { granularity: 'word' });
 const cantonese = /我哋|你哋|佢哋|屋企|而家|聽日|尋日|噚日|傾偈|食嘢|唔|冇|咗|嘅|喺|嚟|啲|嗰|咁|佢|嘢|攞|睇|畀/gu;
+const EMOJI_OR_KEYCAP = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
+const SAFE_BMP_GRAPHEMES = /^[\u0020-\u007E\u2018\u2019\u201C\u201D\u3001\u3002\u300A-\u300F\u4E00-\u9FFF\uFF01\uFF08\uFF09\uFF0C\uFF1A\uFF1B\uFF1F]*$/;
 
 export function measure(text, language) {
-  return language === 'en' ? [...words.segment(text)].filter(part => part.isWordLike).length : [...graphemes.segment(text)].length;
+  if (language === 'en') {
+    let count = 0;
+    for (const part of words.segment(text)) {
+      if (part.isWordLike) count++;
+    }
+    return count;
+  }
+  if (SAFE_BMP_GRAPHEMES.test(text)) return text.length;
+  let count = 0;
+  for (const _ of graphemes.segment(text)) count++;
+  return count;
 }
 
 export function matchesLanguage(text, language) {
@@ -21,8 +33,15 @@ export function matchesLanguage(text, language) {
 }
 
 export function normalizeText(text, language) {
-  let value = [...graphemes.segment(text.normalize('NFC'))].map(({ segment }) =>
-    /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(segment) ? ' ' : segment).join('');
+  const nfc = text.normalize('NFC');
+  let value = nfc;
+  if (EMOJI_OR_KEYCAP.test(nfc)) {
+    let out = '';
+    for (const { segment } of graphemes.segment(nfc)) {
+      out += EMOJI_OR_KEYCAP.test(segment) ? ' ' : segment;
+    }
+    value = out;
+  }
   value = value.replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, '')
     .replace(/[Ａ-Ｚａ-ｚ０-９]/gu, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
     .replace(/[‘’‚‛＇]/gu, "'");
@@ -74,12 +93,87 @@ export function qualityIssues(text, language) {
 
 export function textSignature(text) { return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); }
 
+function buildFourGrams(signature) {
+  const grams = new Set();
+  for (let i = 0; i <= signature.length - 4; i++) {
+    grams.add(signature.slice(i, i + 4));
+  }
+  return grams;
+}
+
+function sharesNearDuplicateGrams(x, y) {
+  const total = x.size + y.size;
+  if (total === 0) return false;
+  const [small, large] = x.size <= y.size ? [x, y] : [y, x];
+  if (2 * small.size / total < 0.88) return false;
+  let shared = 0;
+  let remaining = small.size;
+  for (const item of small) {
+    remaining--;
+    if (large.has(item)) {
+      shared++;
+      if (2 * shared / total >= 0.88) return true;
+    } else if (2 * (shared + remaining) / total < 0.88) {
+      return false;
+    }
+  }
+  return 2 * shared / total >= 0.88;
+}
+
+export function prepareSignature(text) {
+  const signature = textSignature(text);
+  return { signature, length: signature.length, grams: buildFourGrams(signature) };
+}
+
+export function nearDuplicatePrepared(left, right) {
+  if (left.signature === right.signature) return true;
+  if (Math.min(left.length, right.length) / Math.max(left.length, right.length) < .8) return false;
+  return sharesNearDuplicateGrams(left.grams, right.grams);
+}
+
+export function createDuplicateIndex() {
+  const entries = [];
+  const exact = new Map();
+
+  function add(textOrPrepared, meta = undefined) {
+    const prepared = typeof textOrPrepared === 'string'
+      ? prepareSignature(textOrPrepared)
+      : textOrPrepared;
+    const item = { prepared, meta };
+    entries.push(item);
+    let bucket = exact.get(prepared.signature);
+    if (!bucket) {
+      bucket = [];
+      exact.set(prepared.signature, bucket);
+    }
+    bucket.push(item);
+    return prepared;
+  }
+
+  function hasNearDuplicate(textOrPrepared, shouldCompare = null) {
+    const prepared = typeof textOrPrepared === 'string'
+      ? prepareSignature(textOrPrepared)
+      : textOrPrepared;
+    const exactMatches = exact.get(prepared.signature);
+    if (exactMatches) {
+      if (!shouldCompare) return true;
+      for (const item of exactMatches) {
+        if (shouldCompare(item.meta)) return true;
+      }
+    }
+    for (const item of entries) {
+      if (shouldCompare && !shouldCompare(item.meta)) continue;
+      if (nearDuplicatePrepared(item.prepared, prepared)) return true;
+    }
+    return false;
+  }
+
+  return { add, hasNearDuplicate };
+}
+
 export function nearDuplicate(left, right) {
   const a = textSignature(left), b = textSignature(right);
   if (a === b) return true;
   if (Math.min(a.length, b.length) / Math.max(a.length, b.length) < .8) return false;
-  const grams = text => new Set(Array.from({ length: Math.max(0, text.length - 3) }, (_, i) => text.slice(i, i + 4)));
-  const x = grams(a), y = grams(b);
-  const shared = [...x].filter(item => y.has(item)).length;
-  return x.size + y.size > 0 && 2 * shared / (x.size + y.size) >= .88;
+  return sharesNearDuplicateGrams(buildFourGrams(a), buildFourGrams(b));
 }

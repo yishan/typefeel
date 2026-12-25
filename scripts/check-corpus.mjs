@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import corpus from '../data/passages.json' with { type: 'json' };
-import { LANGUAGES, measure, normalizeText, qualityIssues, nearDuplicate } from '../packages/practice/src/text-policy.js';
+import { LANGUAGES, measure, normalizeText, qualityIssues, prepareSignature, nearDuplicatePrepared } from '../packages/practice/src/text-policy.js';
 import { TEXT_LENGTHS, PASSAGE_LENGTHS } from '../packages/practice/src/passage-lengths.js';
 
 export function validateCorpus(data = corpus) {
@@ -24,14 +24,23 @@ export function validateCorpus(data = corpus) {
       const tier = rows.filter(entry => entry.length === length);
       if (tier.length < 32 || new Set(tier.map(entry => entry.topic)).size < 8) errors.push(`${language}/${length}: insufficient variety`);
     }
-    for (const family of new Set(rows.map(entry => entry.family))) {
-      const variants = rows.filter(entry => entry.family === family);
+    const byFamily = new Map();
+    for (const entry of rows) {
+      let variants = byFamily.get(entry.family);
+      if (!variants) {
+        variants = [];
+        byFamily.set(entry.family, variants);
+      }
+      variants.push(entry);
+    }
+    for (const [family, variants] of byFamily) {
       if (variants.length !== 3 || new Set(variants.map(entry => entry.length)).size !== 3) errors.push(`${family}: incomplete family`);
       const short = variants.find(entry => entry.length === 'short'), medium = variants.find(entry => entry.length === 'medium'), long = variants.find(entry => entry.length === 'long');
       if (short && medium && long && (!medium.text.startsWith(short.text) || !long.text.startsWith(medium.text))) errors.push(`${family}: inconsistent progression`);
     }
+    const preparedRows = rows.map(entry => prepareSignature(entry.text));
     for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
-      if (rows[i].family !== rows[j].family && nearDuplicate(rows[i].text, rows[j].text)) errors.push(`${rows[i].id} and ${rows[j].id}: duplicate`);
+      if (rows[i].family !== rows[j].family && nearDuplicatePrepared(preparedRows[i], preparedRows[j])) errors.push(`${rows[i].id} and ${rows[j].id}: duplicate`);
     }
   }
   if (errors.length) throw new Error('Corpus validation failed:\n' + errors.join('\n'));

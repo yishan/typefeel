@@ -4,7 +4,8 @@ import {
   normalizeText,
   hasUnsupportedCharacters,
   qualityIssues,
-  nearDuplicate,
+  prepareSignature,
+  createDuplicateIndex,
 } from './text-policy.js';
 import { TEXT_LENGTHS, PASSAGE_LENGTHS } from './passage-lengths.js';
 import { proseRuns, selectionLanguage } from './prose.js';
@@ -225,19 +226,23 @@ export function ingestCorpus(inputs, {
 
   const addedEntries = [];
   const skipped = [];
+  const duplicateIndexes = new Map();
+  const getDuplicateIndex = language => {
+    let index = duplicateIndexes.get(language);
+    if (!index) {
+      index = createDuplicateIndex();
+      duplicateIndexes.set(language, index);
+    }
+    return index;
+  };
+  for (const entry of existingEntries) {
+    getDuplicateIndex(entry.language).add(entry.text, entry.family);
+  }
 
-  const isDuplicate = (text, language, ownFamily = null) => {
-    for (const existing of existingEntries) {
-      if (existing.language === language && existing.family !== ownFamily && nearDuplicate(existing.text, text)) {
-        return true;
-      }
-    }
-    for (const added of addedEntries) {
-      if (added.language === language && added.family !== ownFamily && nearDuplicate(added.text, text)) {
-        return true;
-      }
-    }
-    return false;
+  const isDuplicate = (textOrPrepared, language, ownFamily = null) => {
+    const index = duplicateIndexes.get(language);
+    if (!index) return false;
+    return index.hasNearDuplicate(textOrPrepared, family => family !== ownFamily);
   };
 
   const addFamilyEntries = (entries, index) => {
@@ -247,10 +252,9 @@ export function ingestCorpus(inputs, {
         return false;
       }
     }
-    // Check duplicate against external families using the longest variant.
     const representative = entries.find(e => e.length === 'long') || entries[entries.length - 1];
-    if (isDuplicate(representative.text, representative.language, representative.family)
-      || entries.some(e => isDuplicate(e.text, e.language, e.family))) {
+    const preparedEntries = entries.map(entry => ({ entry, prepared: prepareSignature(entry.text) }));
+    if (preparedEntries.some(({ entry, prepared }) => isDuplicate(prepared, entry.language, entry.family))) {
       skipped.push({ index, reason: 'near_duplicate', family: representative.family });
       return false;
     }
@@ -259,9 +263,10 @@ export function ingestCorpus(inputs, {
     if (match) {
       maxFamilyIndex.set(match[1], Math.max(maxFamilyIndex.get(match[1]) || 0, Number(match[2])));
     }
-    for (const entry of entries) {
+    for (const { entry, prepared } of preparedEntries) {
       usedIds.add(entry.id);
       addedEntries.push(entry);
+      getDuplicateIndex(entry.language).add(prepared, entry.family);
     }
     return true;
   };
@@ -327,7 +332,8 @@ export function ingestCorpus(inputs, {
         skipped.push({ index, reason: 'quality_or_length_failed', id: item.id });
         continue;
       }
-      if (isDuplicate(text, language, family)) {
+      const prepared = prepareSignature(text);
+      if (isDuplicate(prepared, language, family)) {
         skipped.push({ index, reason: 'near_duplicate', id: item.id });
         continue;
       }
@@ -338,6 +344,7 @@ export function ingestCorpus(inputs, {
         maxFamilyIndex.set(match[1], Math.max(maxFamilyIndex.get(match[1]) || 0, Number(match[2])));
       }
       addedEntries.push({ id: item.id, language, topic, text, family, length });
+      getDuplicateIndex(language).add(prepared, family);
       continue;
     }
 

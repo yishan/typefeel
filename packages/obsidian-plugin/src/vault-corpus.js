@@ -2,7 +2,7 @@
 // through the given vault functions only, so tests run without Obsidian.
 // Note text stays in memory for this practice run: scores and recent-use
 // records keep fingerprints, never paths or text.
-import { LENGTHS, measure, nearDuplicate } from '../../practice/src/text-policy.js';
+import { LENGTHS, measure, prepareSignature, createDuplicateIndex } from '../../practice/src/text-policy.js';
 import { TEXT_LENGTHS } from '../../practice/src/passage-lengths.js';
 import { RECENT_LIMIT } from '../../practice/src/practice-text.js';
 import { TIMED_CHARS, joinPassageText, pickPassage, pickTimedPassages, proseRuns, selectionLanguage, selectionPassage, splitPassages } from '../../practice/src/prose.js';
@@ -43,6 +43,7 @@ export function createVaultCorpus({ getFolders, listFiles, read }) {
       const fresh = [];
       const repeats = [];
       const seen = new Set(exclude);
+      const duplicates = createDuplicateIndex();
       let budget = CHAR_BUDGET;
       let limited = files.length > FILE_LIMIT;
       let failures = 0;
@@ -59,8 +60,11 @@ export function createVaultCorpus({ getFolders, listFiles, read }) {
         for (const run of proseRuns(cleanObsidianMarkdown(markdown))) {
           for (const part of splitPassages(run.text, language, passageLength)) {
             const id = await sha256(part.text);
-            if (seen.has(id) || [...fresh, ...repeats].some(item => nearDuplicate(item.text, part.text))) continue;
+            if (seen.has(id)) continue;
+            const prepared = prepareSignature(part.text);
+            if (duplicates.hasNearDuplicate(prepared)) continue;
             seen.add(id);
+            duplicates.add(prepared);
             (recent.includes(id) ? repeats : fresh).push({
               text: part.text, language, length: passageLength, count: measure(part.text, language),
               source: { sessionId: file.path, title: file.basename, fingerprint: id },
