@@ -8,7 +8,7 @@ import {
 } from './text-policy.js';
 import { TEXT_LENGTHS, PASSAGE_LENGTHS } from './passage-lengths.js';
 import { proseRuns, selectionLanguage } from './prose.js';
-import { validateCorpusBundle } from './corpus-sync.js';
+import { validateCorpusBundle, checkFamilyProgression } from './corpus-validator.js';
 
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 const unsuitable = /(?:https?:\/\/|www\.)\S+|(?:\/(?:Users|home|tmp|etc|var)\/|[A-Z]:\\)\S+|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{16,}|AKIA[A-Z0-9]{16})\b|(?:api[_ -]?key|access[_ -]?token|password|secret|密码|密钥)\s*[:=：]\s*\S+|-----BEGIN [A-Z ]*PRIVATE KEY|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\x1b\[|^\s*(?:\[?(?:INFO|DEBUG|ERROR|WARN)\b|Traceback|at \S+\s*\()/imu;
@@ -155,27 +155,6 @@ export function buildProgressiveFamily(rawText, { language = 'zh', topic = 'note
     valid: false,
     reason: hadLongEnoughRun ? 'cannot_partition_tiers' : 'insufficient_length',
   };
-}
-
-function checkFamilyProgression(entries) {
-  const errors = [];
-  const byFamily = new Map();
-  for (const entry of entries) {
-    if (!byFamily.has(entry.family)) byFamily.set(entry.family, []);
-    byFamily.get(entry.family).push(entry);
-  }
-  for (const [family, variants] of byFamily) {
-    const short = variants.find(e => e.length === 'short');
-    const medium = variants.find(e => e.length === 'medium');
-    const long = variants.find(e => e.length === 'long');
-    if (short && medium && !medium.text.startsWith(short.text)) {
-      errors.push(`${family}:medium_does_not_start_with_short`);
-    }
-    if (medium && long && !long.text.startsWith(medium.text)) {
-      errors.push(`${family}:long_does_not_start_with_medium`);
-    }
-  }
-  return errors;
 }
 
 function looksLikeMarkdown(text) {

@@ -7,7 +7,7 @@ import test from 'node:test';
 import baseCorpus from '../data/passages.json' with { type: 'json' };
 import { buildProgressiveFamily, ingestCorpus } from '../packages/practice/src/corpus-ingest.js';
 import { measure } from '../packages/practice/src/text-policy.js';
-import { validateCorpus as workerValidateCorpus } from '../services/corpus-worker/src/lib/validator.js';
+import { validateCorpusBundle } from '../packages/practice/src/corpus-validator.js';
 
 const sampleEn = [
   'The neighborhood observatory opened its copper dome just after sunset while the autumn wind cooled the hill.',
@@ -111,9 +111,9 @@ test('ingestCorpus handles raw prose, Markdown, explicit families, duplicates, a
   assert.ok(merged.skipped.some(item => item.reason === 'near_duplicate'));
   assert.ok(merged.skipped.some(item => item.reason === 'insufficient_length'));
 
-  // Confirm Worker validator accepts the merged bundle too!
-  const workerCheck = workerValidateCorpus(merged.bundle);
-  assert.equal(workerCheck.valid, true, workerCheck.errors.join('; '));
+  // Confirm shared validator accepts the merged bundle with progression checks too
+  const validatorCheck = validateCorpusBundle(merged.bundle, { checkProgression: true });
+  assert.equal(validatorCheck.valid, true, validatorCheck.errors.join('; '));
 
   // Verify Measure checks on generated entries
   for (const entry of merged.addedEntries) {

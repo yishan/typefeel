@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import corpus from '../../../data/passages.json' with { type: 'json' };
 import worker from '../src/index.js';
-import { validateCorpus } from '../src/lib/validator.js';
+import { validateCorpusBundle } from '../../../packages/practice/src/corpus-validator.js';
 import { computeEtag } from '../src/lib/etag.js';
 
 function createMockR2() {
@@ -31,7 +31,7 @@ function createMockR2() {
 }
 
 test('validator accepts data/passages.json', () => {
-  const res = validateCorpus(corpus);
+  const res = validateCorpusBundle(corpus, { checkProgression: true });
   assert.equal(res.valid, true);
   assert.equal(res.errors.length, 0);
   assert.equal(res.validEntries.length, corpus.entries.length);
@@ -50,9 +50,100 @@ test('validator catches progression mismatches in families', () => {
       },
     ],
   };
-  const res = validateCorpus(badProgression);
+  const res = validateCorpusBundle(badProgression, { checkProgression: true });
   assert.equal(res.valid, false);
   assert.ok(res.errors.some(e => e.includes('medium_does_not_start_with_short')));
+});
+
+test('worker publish rejects entries failing matchesLanguage, context, and canonical qualityIssues checks with 422', async () => {
+  const r2 = createMockR2();
+  const env = { CORPUS_BUCKET: r2, ADMIN_TOKEN: 'secret-123' };
+
+  const zhShort = corpus.entries.find(e => e.language === 'zh' && e.length === 'short');
+  const baseEnText = 'The quiet neighborhood library opens its tall oak doors each morning while sunlight settles across the wooden reading tables. Visitors bring notebooks, borrow thick history volumes, and spend an unhurried hour studying beside the courtyard windows before the midday street traffic grows loud.';
+
+  const cases = [
+    {
+      name: 'language mismatch (Mandarin text tagged as Cantonese)',
+      entry: {
+        ...zhShort,
+        id: 'yue-mismatch-01',
+        family: 'yue-mismatch-01',
+        language: 'yue',
+      },
+      expectedError: 'yue-mismatch-01:language',
+    },
+    {
+      name: 'leading context phrase',
+      entry: {
+        id: 'en-context-01',
+        language: 'en',
+        topic: 'notes',
+        family: 'en-context-01',
+        length: 'short',
+        text: `As mentioned above, ${baseEnText[0].toLowerCase()}${baseEnText.slice(1)}`,
+      },
+      expectedError: 'en-context-01:context',
+    },
+    {
+      name: 'unsupported characters',
+      entry: {
+        id: 'en-chars-01',
+        language: 'en',
+        topic: 'notes',
+        family: 'en-chars-01',
+        length: 'short',
+        text: baseEnText.replace('wooden reading tables', 'wooden reading tables #4'),
+      },
+      expectedError: 'en-chars-01:characters',
+    },
+    {
+      name: 'unbalanced punctuation',
+      entry: {
+        id: 'en-punct-01',
+        language: 'en',
+        topic: 'notes',
+        family: 'en-punct-01',
+        length: 'short',
+        text: baseEnText.replace('wooden reading tables', '(wooden reading tables'),
+      },
+      expectedError: 'en-punct-01:punctuation',
+    },
+    {
+      name: 'incomplete sentence ending',
+      entry: {
+        id: 'en-incomplete-01',
+        language: 'en',
+        topic: 'notes',
+        family: 'en-incomplete-01',
+        length: 'short',
+        text: baseEnText.slice(0, -1),
+      },
+      expectedError: 'en-incomplete-01:incomplete',
+    },
+  ];
+
+  for (const { name, entry, expectedError } of cases) {
+    const res = await worker.fetch(new Request('https://corpus.typefeel.app/v1/admin/publish', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer secret-123',
+      },
+      body: JSON.stringify({
+        feedId: 'regression',
+        bundle: { version: 2, entries: [entry] },
+      }),
+    }), env);
+
+    assert.equal(res.status, 422, `${name} should return 422`);
+    const body = await res.json();
+    assert.equal(body.error, 'validation_failed', `${name} should report validation_failed`);
+    assert.deepEqual(body.errors, [expectedError], `${name} should emit canonical error code`);
+  }
+
+  // Rejected publishes must not write bundle or manifest objects to R2
+  assert.equal(r2._raw.size, 0);
 });
 
 test('worker routes: manifest and corpus delivery with mock R2', async () => {

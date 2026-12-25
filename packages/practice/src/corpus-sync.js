@@ -1,91 +1,10 @@
 import corpus from '../../../data/passages.json' with { type: 'json' };
-import { LANGUAGES, measure, normalizeText, qualityIssues } from './text-policy.js';
-import { TEXT_LENGTHS, PASSAGE_LENGTHS } from './passage-lengths.js';
+import { validateCorpusBundle } from './corpus-validator.js';
 
 export const DEFAULT_CORPUS_ENDPOINT = 'https://typefeel-corpus-worker.liyishan.workers.dev/v1';
 export const DEFAULT_STORAGE_KEY = 'typefeel.corpus.dynamic';
 
-/**
- * Validates a remote corpus bundle against Type Feel length policies,
- * canonical typography, and quality gate rules.
- */
-export function validateCorpusBundle(data) {
-  const errors = [];
-  if (!data || typeof data !== 'object') return { valid: false, errors: ['invalid_bundle_root'] };
-  if (data.version !== 2) errors.push(`unsupported_version:${data.version}`);
-  if (!Array.isArray(data.entries)) return { valid: false, errors: ['entries_not_array'] };
-
-  const ids = new Set();
-  const validEntries = [];
-
-  for (let i = 0; i < data.entries.length; i++) {
-    const entry = data.entries[i];
-    const prefix = `entry[${i}]`;
-    if (!entry || typeof entry !== 'object') {
-      errors.push(`${prefix}:not_an_object`);
-      continue;
-    }
-    const { id, language, topic, family, length, text } = entry;
-    if (typeof id !== 'string' || !id) {
-      errors.push(`${prefix}:missing_id`);
-      continue;
-    }
-    if (ids.has(id)) {
-      errors.push(`${id}:duplicate_id`);
-      continue;
-    }
-    ids.add(id);
-
-    if (!LANGUAGES.includes(language)) {
-      errors.push(`${id}:invalid_language:${language}`);
-      continue;
-    }
-    if (!TEXT_LENGTHS.includes(length)) {
-      errors.push(`${id}:invalid_length:${length}`);
-      continue;
-    }
-    if (typeof text !== 'string' || !text.trim()) {
-      errors.push(`${id}:empty_text`);
-      continue;
-    }
-    if (typeof topic !== 'string' || !topic) {
-      errors.push(`${id}:missing_topic`);
-      continue;
-    }
-    if (typeof family !== 'string' || !family) {
-      errors.push(`${id}:missing_family`);
-      continue;
-    }
-
-    // Typography check
-    if (text !== normalizeText(text, language)) {
-      errors.push(`${id}:noncanonical_typography`);
-      continue;
-    }
-
-    // Length check
-    const count = measure(text, language);
-    const [min, max] = PASSAGE_LENGTHS[length][language];
-    if (count < min || count > max) {
-      errors.push(`${id}:length_out_of_bounds:${count}(expected:${min}-${max})`);
-      continue;
-    }
-
-    // Quality gate
-    const issues = qualityIssues(text, language);
-    if (issues.length) {
-      errors.push(`${id}:${issues.join(',')}`);
-      continue;
-    }
-
-    validEntries.push(entry);
-  }
-
-  if (errors.length) {
-    return { valid: false, errors, validEntries };
-  }
-  return { valid: true, errors: [], validEntries };
-}
+export { validateCorpusBundle };
 
 /**
  * Creates a local corpus store to manage cached dynamic passages.
