@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { initialLanguage, initialTheme, createLocale } from '../apps/web/src/preferences.js';
 import { GUIDE_COPY } from '../apps/web/src/guide-copy.js';
+import { dictionaries } from '../packages/practice/src/copy.js';
 
 test('web language follows the browser unless a valid local choice exists', () => {
   const empty = { getItem: () => null };
@@ -72,6 +73,11 @@ test('web and DSH share the game implementation without pulling web shell depend
   for (const key of ['web', 'dsh-client']) {
     for (const path of ['packages/practice/src/native-input.js', 'packages/practice/src/keyboard-sound.js']) assert.ok(graphs[key].includes(path));
   }
+});
+
+test('practice copy dictionaries have full zh/en key parity', () => {
+  assert.deepEqual(Object.keys(dictionaries).sort(), ['en', 'zh']);
+  assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort());
 });
 
 test('onboarding guide copy has full zh/en parity for all three products', () => {
